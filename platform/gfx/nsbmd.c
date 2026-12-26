@@ -1085,7 +1085,11 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     if (clear_depth) {
-        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(vp_x, vp_y, vp_w, vp_h);
+        glClearColor(0.93f, 0.90f, 0.83f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
     }
 
     glMatrixMode(GL_PROJECTION);

@@ -58,11 +58,12 @@ static void play_ui_chime(float base_freq) {
     }
     for (int i = 0; i < 2048; ++i) {
         float t = (float)i / (float)DS_AUDIO_SAMPLE_RATE;
-        float env = 1.0f - ((float)i / 2048.0f);
-        g_sfx_chime[i] = (int16_t)(sinf(2.0f * 3.14159265f * base_freq * t) * 9000.0f * env);
+        float env = (1.0f - ((float)i / 2048.0f));
+        env = env * env; /* Smooth soft exponential decay */
+        g_sfx_chime[i] = (int16_t)(sinf(2.0f * 3.14159265f * base_freq * t) * 2800.0f * env);
     }
     ds_audio_play_pcm16(ds_audio_get_mixer(), -1, g_sfx_chime, 2048u,
-                        DS_AUDIO_SAMPLE_RATE, 96, 64, false, 0u);
+                        DS_AUDIO_SAMPLE_RATE, 32, 64, false, 0u);
 }
 
 static void print_controls_for_scene(const SceneRuntime *rt) {
@@ -210,11 +211,12 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Kennel_1.nsbmd", &rt->room_model);
         break;
     case SCENE_HOME_ROOM:
-        rom_load_2d_narc_to_engine("/2D/cns_home.narc", 0, NULL);
+        /* Engine 0 (bottom touch screen) = pure 3D Home Room + 3D Puppy (no 2D Supplies overlay).
+         * Engine 1 (top screen) = crisp retail room overview. */
+        GX_SetVisiblePlane(GX_PLANEMASK_BG0);
         rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->current_room_idx % 8], &rt->room_model);
-        GX_SetVisiblePlane(GX_GetVisiblePlane() | GX_PLANEMASK_BG0);
         break;
     case SCENE_WALK_MAP:
         rt->walk_steps_taken = 0;
@@ -353,12 +355,11 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
 
     if (rt->room_model_loaded) {
         nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
-                      aspect, yaw * 0.25f, 14.0f, 3.4f, -0.15f, false, true);
+                      aspect, yaw * 0.25f, 16.0f, 1.95f, -0.10f, false, true);
     }
-    nsbmd_draw_gl_with_anim(&rt->dog_model, active_anim, anim_frame,
-                            r->x, gl_y, r->w, r->h,
-                            aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
-                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
+                           aspect, yaw, 12.0f, 2.35f, -0.12f + bob,
+                           rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */
     if (rt->scene == SCENE_HOME_ROOM) {
@@ -366,13 +367,11 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
             if (!rt->gs.dogs[i].active || i == rt->gs.selected_dog) continue;
             NsbmdModel *cm = rt->companion_loaded[i] ? &rt->companion_models[i] : &rt->dog_model;
-            const NsbcaAnim *comp_anim = rt->dog_anims_loaded[6] ? &rt->dog_anims[6] : active_anim;
             float side_yaw = yaw + ((extra_slot == 0) ? -35.0f : 35.0f);
-            float side_zoom = (extra_slot == 0) ? 3.5f : 3.9f;
-            nsbmd_draw_gl_with_anim(cm, comp_anim, anim_frame + (float)(extra_slot + 1) * 15.0f,
-                                    r->x, gl_y, r->w, r->h,
-                                    aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
-                                    rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
+            float side_zoom = (extra_slot == 0) ? 3.2f : 3.6f;
+            nsbmd_draw_gl_animated(cm, r->x, gl_y, r->w, r->h,
+                                   aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
+                                   rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
             extra_slot++;
         }
     }
@@ -403,9 +402,14 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
 }
 
 static void play_retail_sfx(const SceneRuntime *rt, int slot, float fallback_hz) {
-    if (rt && slot >= 0 && slot < 4 && rt->rom_sfx_pcm[slot] && rt->rom_sfx_samples[slot] > 0u) {
+    /* Use gentle soft UI chime for petting/menu clicks (SWAR[0][0] is a harsh system tone). */
+    if (slot == 0) {
+        play_ui_chime(fallback_hz);
+        return;
+    }
+    if (rt && slot > 0 && slot < 4 && rt->rom_sfx_pcm[slot] && rt->rom_sfx_samples[slot] > 0u) {
         ds_audio_play_pcm16(ds_audio_get_mixer(), -1, rt->rom_sfx_pcm[slot],
-                            rt->rom_sfx_samples[slot], rt->rom_sfx_rate[slot], 110, 64, false, 0u);
+                            rt->rom_sfx_samples[slot], rt->rom_sfx_rate[slot], 48, 64, false, 0u);
     } else {
         play_ui_chime(fallback_hz);
     }
