@@ -1,0 +1,95 @@
+#ifndef NINTENDOGS_AP_CLIENT_HPP
+#define NINTENDOGS_AP_CLIENT_HPP
+
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "gameplay.h"
+
+namespace nintendogs::ap {
+
+constexpr uint32_t kApBaseId = 5400000u;
+
+enum class ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    SoloOffline,
+};
+
+enum class ApGoal {
+    ChampionshipSweep,
+    TrainerPoints,
+    TrophyHunt,
+};
+
+struct ConnectionConfig {
+    std::string host = "archipelago.gg";
+    uint16_t port = 38281;
+    std::string slot_name = "Trainer1";
+    std::string password;
+};
+
+struct ToastNotification {
+    std::string title;
+    std::string detail;
+};
+
+class ApClient {
+public:
+    explicit ApClient(GameState *gs);
+
+    /* Online multiworld lifecycle */
+    bool connect(const ConnectionConfig &cfg);
+    void disconnect();
+
+    /* Play Solo: deterministic offline randomized seed without any server */
+    bool start_play_solo(uint64_t seed, ApGoal goal = ApGoal::ChampionshipSweep);
+
+    /* Install/uninstall hooks directly into game/gameplay.c */
+    void install_game_hooks();
+    void uninstall_game_hooks();
+
+    /* Protocol & UI actions */
+    void send_location_check(uint32_t raw_game_loc_id);
+    void receive_item(uint32_t ap_item_id, const std::string &sender_name);
+    std::string send_chat(const std::string &message);
+    std::string request_hint(const std::string &item_or_location);
+
+    /* Queries */
+    ConnectionState state() const { return state_; }
+    bool is_goal_completed() const;
+    bool can_enter_contest(GameContestType type, GameContestClass cls) const;
+    int permit_count(GameContestType type) const;
+    size_t checked_location_count() const { return checked_locations_.size(); }
+    const std::vector<std::string> &chat_log() const { return chat_log_; }
+    bool pop_toast(ToastNotification &out);
+
+private:
+    static void hook_on_location_checked(uint32_t loc_id, void *userdata);
+    static bool hook_can_enter_contest(GameContestType type, GameContestClass cls, void *userdata);
+
+    void apply_item_to_game(uint32_t ap_item_id, const std::string &sender);
+
+    GameState *gs_ = nullptr;
+    ConnectionState state_ = ConnectionState::Disconnected;
+    ConnectionConfig cfg_;
+    ApGoal goal_ = ApGoal::ChampionshipSweep;
+
+    int permits_[GAME_CONTEST_COUNT] = {0, 0, 0};
+    bool has_flying_disc_ = false;
+    int trick_books_ = 0;
+
+    std::unordered_set<uint32_t> checked_locations_;
+    std::unordered_map<uint32_t, uint32_t> solo_placement_;
+    std::vector<std::string> chat_log_;
+    std::deque<ToastNotification> toasts_;
+};
+
+} // namespace nintendogs::ap
+
+#endif /* NINTENDOGS_AP_CLIENT_HPP */

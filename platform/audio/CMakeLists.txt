@@ -1,0 +1,15 @@
+add_library(nintendogs_audio STATIC
+    ds_audio.c
+)
+
+target_include_directories(nintendogs_audio PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(nintendogs_audio PUBLIC
+    nintendogs_config
+)
+
+if(UNIX AND NOT APPLE)
+    target_link_libraries(nintendogs_audio PUBLIC m)
+endif()

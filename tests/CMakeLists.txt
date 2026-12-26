@@ -1,0 +1,41 @@
+add_executable(test_fs test_fs.c)
+target_link_libraries(test_fs PRIVATE nintendogs_fs)
+add_test(NAME test_fs COMMAND test_fs)
+
+add_executable(test_editions test_editions.c)
+target_link_libraries(test_editions PRIVATE nintendogs_fs)
+add_test(NAME test_editions COMMAND test_editions)
+
+add_executable(test_nitro test_nitro.c)
+target_link_libraries(test_nitro PRIVATE nintendogs_nitro)
+add_test(NAME test_nitro COMMAND test_nitro)
+
+add_executable(test_boot test_boot.c)
+target_link_libraries(test_boot PRIVATE nintendogs_game)
+add_test(NAME test_boot COMMAND test_boot)
+
+add_executable(test_gfx2d test_gfx2d.c)
+target_link_libraries(test_gfx2d PRIVATE nintendogs_nitro)
+add_test(NAME test_gfx2d COMMAND test_gfx2d)
+
+add_executable(test_gfx3d test_gfx3d.c)
+target_link_libraries(test_gfx3d PRIVATE nintendogs_nitro)
+add_test(NAME test_gfx3d COMMAND test_gfx3d)
+
+add_executable(test_audio test_audio.c)
+target_link_libraries(test_audio PRIVATE nintendogs_nitro)
+add_test(NAME test_audio COMMAND test_audio)
+
+add_executable(test_gameplay test_gameplay.c)
+target_link_libraries(test_gameplay PRIVATE nintendogs_game)
+add_test(NAME test_gameplay COMMAND test_gameplay)
+
+add_executable(test_pc_enhancements test_pc_enhancements.c)
+target_link_libraries(test_pc_enhancements PRIVATE nintendogs_game)
+add_test(NAME test_pc_enhancements COMMAND test_pc_enhancements)
+
+if(NINTENDOGS_AP)
+    add_executable(test_ap_client test_ap_client.cpp)
+    target_link_libraries(test_ap_client PRIVATE nintendogs_ap)
+    add_test(NAME test_ap_client COMMAND test_ap_client)
+endif()

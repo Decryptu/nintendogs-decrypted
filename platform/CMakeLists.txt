@@ -1,0 +1,5 @@
+add_subdirectory(fs)
+add_subdirectory(app)
+add_subdirectory(gfx)
+add_subdirectory(audio)
+add_subdirectory(nitro)

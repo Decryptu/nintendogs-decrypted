@@ -1,0 +1,325 @@
+#include "platform_app.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <gl/GL.h>
+#include <mmsystem.h>
+#else
+#include <unistd.h>
+#endif
+
+struct PlatformApp {
+    PlatformAppConfig cfg;
+    PlatformInputState input;
+    bool should_quit;
+
+    PlatformAudioCallback audio_cb;
+    void *audio_userdata;
+    uint32_t audio_sample_rate;
+    bool audio_running;
+
+#ifdef _WIN32
+    HWND hwnd;
+    HDC hdc;
+    HGLRC hglrc;
+    int client_w;
+    int client_h;
+#endif
+};
+
+uint64_t platform_time_us(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER freq = {0};
+    if (freq.QuadPart == 0) {
+        QueryPerformanceFrequency(&freq);
+    }
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return (uint64_t)((now.QuadPart * 1000000ULL) / (uint64_t)freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000ULL);
+#endif
+}
+
+void platform_sleep_ms(uint32_t ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    usleep(ms * 1000u);
+#endif
+}
+
+void platform_rtc_get_time(int64_t offset_seconds, PlatformRtcTime *out) {
+    if (!out) {
+        return;
+    }
+    time_t t = time(NULL) + (time_t)offset_seconds;
+    struct tm lt;
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    out->year = (uint16_t)(lt.tm_year + 1900);
+    out->month = (uint8_t)(lt.tm_mon + 1);
+    out->day = (uint8_t)lt.tm_mday;
+    out->weekday = (uint8_t)lt.tm_wday;
+    out->hour = (uint8_t)lt.tm_hour;
+    out->minute = (uint8_t)lt.tm_min;
+    out->second = (uint8_t)lt.tm_sec;
+}
+
+#ifdef _WIN32
+static uint16_t map_vk_to_ds_key(WPARAM vk) {
+    switch (vk) {
+        case 'Z': return PLATFORM_KEY_A;
+        case 'X': return PLATFORM_KEY_B;
+        case 'A': return PLATFORM_KEY_Y;
+        case 'S': return PLATFORM_KEY_X;
+        case 'Q': return PLATFORM_KEY_L;
+        case 'W': return PLATFORM_KEY_R;
+        case VK_RETURN: return PLATFORM_KEY_START;
+        case VK_RSHIFT:
+        case VK_SHIFT: return PLATFORM_KEY_SELECT;
+        case VK_UP: return PLATFORM_KEY_UP;
+        case VK_DOWN: return PLATFORM_KEY_DOWN;
+        case VK_LEFT: return PLATFORM_KEY_LEFT;
+        case VK_RIGHT: return PLATFORM_KEY_RIGHT;
+        default: return 0;
+    }
+}
+
+static void update_touch_from_mouse(PlatformApp *app, int mx, int my, bool down) {
+    app->input.touch_down = down;
+    if (app->client_w <= 0 || app->client_h <= 0) {
+        return;
+    }
+    int tx = 0;
+    int ty = 0;
+    if (app->cfg.layout == PLATFORM_LAYOUT_STACKED) {
+        int half_h = app->client_h / 2;
+        tx = (mx * 256) / app->client_w;
+        ty = ((my - half_h) * 192) / (half_h > 0 ? half_h : 1);
+    } else if (app->cfg.layout == PLATFORM_LAYOUT_SIDE_BY_SIDE) {
+        int half_w = app->client_w / 2;
+        tx = ((mx - half_w) * 256) / (half_w > 0 ? half_w : 1);
+        ty = (my * 192) / app->client_h;
+    } else {
+        tx = (mx * 256) / app->client_w;
+        ty = (my * 192) / app->client_h;
+    }
+    if (tx < 0) tx = 0;
+    if (tx > 255) tx = 255;
+    if (ty < 0) ty = 0;
+    if (ty > 191) ty = 191;
+    app->input.touch_x = (uint16_t)tx;
+    app->input.touch_y = (uint16_t)ty;
+}
+
+static LRESULT CALLBACK platform_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    PlatformApp *app = (PlatformApp *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    switch (msg) {
+        case WM_CLOSE:
+        case WM_DESTROY:
+            if (app) {
+                app->should_quit = true;
+            }
+            PostQuitMessage(0);
+            return 0;
+        case WM_SIZE:
+            if (app) {
+                app->client_w = LOWORD(lp);
+                app->client_h = HIWORD(lp);
+            }
+            return 0;
+        case WM_KEYDOWN:
+            if (app) {
+                if (wp == VK_ESCAPE) {
+                    app->should_quit = true;
+                }
+                app->input.keys_held |= map_vk_to_ds_key(wp);
+            }
+            return 0;
+        case WM_KEYUP:
+            if (app) {
+                app->input.keys_held &= (uint16_t)~map_vk_to_ds_key(wp);
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+            if (app) {
+                update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), true);
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (app) {
+                update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), false);
+            }
+            return 0;
+        case WM_MOUSEMOVE:
+            if (app && (wp & MK_LBUTTON)) {
+                update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), true);
+            }
+            return 0;
+        default:
+            return DefWindowProcA(hwnd, msg, wp, lp);
+    }
+}
+#endif
+
+PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
+    PlatformApp *app = (PlatformApp *)calloc(1, sizeof(PlatformApp));
+    if (!app) {
+        return NULL;
+    }
+    if (cfg) {
+        app->cfg = *cfg;
+    } else {
+        app->cfg.title = "Nintendogs Decrypted";
+        app->cfg.width = 1280;
+        app->cfg.height = 720;
+        app->cfg.layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
+        app->cfg.headless = false;
+    }
+    if (app->cfg.width <= 0) app->cfg.width = 1280;
+    if (app->cfg.height <= 0) app->cfg.height = 720;
+    if (!app->cfg.title) app->cfg.title = "Nintendogs Decrypted";
+
+#ifdef _WIN32
+    if (!app->cfg.headless) {
+        HINSTANCE hinst = GetModuleHandleA(NULL);
+        WNDCLASSA wc = {0};
+        wc.style = CS_OWNDC;
+        wc.lpfnWndProc = platform_wnd_proc;
+        wc.hInstance = hinst;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.lpszClassName = "NintendogsDecryptedWnd";
+        RegisterClassA(&wc);
+
+        RECT r = {0, 0, app->cfg.width, app->cfg.height};
+        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        app->hwnd = CreateWindowExA(
+            0, wc.lpszClassName, app->cfg.title,
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            CW_USEDEFAULT, CW_USEDEFAULT,
+            r.right - r.left, r.bottom - r.top,
+            NULL, NULL, hinst, NULL);
+        if (!app->hwnd) {
+            free(app);
+            return NULL;
+        }
+        SetWindowLongPtrA(app->hwnd, GWLP_USERDATA, (LONG_PTR)app);
+        app->client_w = app->cfg.width;
+        app->client_h = app->cfg.height;
+
+        app->hdc = GetDC(app->hwnd);
+        PIXELFORMATDESCRIPTOR pfd = {0};
+        pfd.nSize = sizeof(pfd);
+        pfd.nVersion = 1;
+        pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pfd.iPixelType = PFD_TYPE_RGBA;
+        pfd.cColorBits = 32;
+        pfd.cDepthBits = 24;
+        pfd.cStencilBits = 8;
+        int pf = ChoosePixelFormat(app->hdc, &pfd);
+        if (pf != 0 && SetPixelFormat(app->hdc, pf, &pfd)) {
+            app->hglrc = wglCreateContext(app->hdc);
+            if (app->hglrc) {
+                wglMakeCurrent(app->hdc, app->hglrc);
+            }
+        }
+    }
+#endif
+    return app;
+}
+
+void platform_app_destroy(PlatformApp *app) {
+    if (!app) {
+        return;
+    }
+    platform_app_audio_stop(app);
+#ifdef _WIN32
+    if (app->hglrc) {
+        wglMakeCurrent(NULL, NULL);
+        wglDeleteContext(app->hglrc);
+    }
+    if (app->hdc && app->hwnd) {
+        ReleaseDC(app->hwnd, app->hdc);
+    }
+    if (app->hwnd) {
+        DestroyWindow(app->hwnd);
+    }
+#endif
+    free(app);
+}
+
+bool platform_app_poll(PlatformApp *app) {
+    if (!app || app->should_quit) {
+        return false;
+    }
+#ifdef _WIN32
+    if (!app->cfg.headless && app->hwnd) {
+        MSG msg;
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                app->should_quit = true;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+#endif
+    return !app->should_quit;
+}
+
+void platform_app_present(PlatformApp *app) {
+    if (!app || app->cfg.headless) {
+        return;
+    }
+#ifdef _WIN32
+    if (app->hdc) {
+        SwapBuffers(app->hdc);
+    }
+#endif
+}
+
+void platform_app_get_input(const PlatformApp *app, PlatformInputState *out) {
+    if (!app || !out) {
+        return;
+    }
+    *out = app->input;
+}
+
+void platform_app_set_input(PlatformApp *app, const PlatformInputState *in) {
+    if (!app || !in) {
+        return;
+    }
+    app->input = *in;
+}
+
+bool platform_app_audio_start(PlatformApp *app, uint32_t sample_rate, PlatformAudioCallback cb, void *userdata) {
+    if (!app || sample_rate == 0 || !cb) {
+        return false;
+    }
+    app->audio_sample_rate = sample_rate;
+    app->audio_cb = cb;
+    app->audio_userdata = userdata;
+    app->audio_running = true;
+    return true;
+}
+
+void platform_app_audio_stop(PlatformApp *app) {
+    if (!app) {
+        return;
+    }
+    app->audio_running = false;
+    app->audio_cb = NULL;
+    app->audio_userdata = NULL;
+}

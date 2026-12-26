@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nintendogs Decrypted — Player Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <h1>Nintendogs Decrypted</h1>
+    <p>Standalone Native PC Port · 16:9 Widescreen · 60 FPS · No-Mic Fallback · Archipelago Multiworld</p>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2>1. Quick Setup Checklist</h2>
+      <ul class="checklist">
+        <li><label><input type="checkbox" /> Dump your legally owned Nintendogs DS cartridge (<code>.nds</code>)</label></li>
+        <li><label><input type="checkbox" /> Place the ROM in <code>assets/</code> (supports Dachshund, Chihuahua, Lab, Shiba, Dalmatian, Best Friends)</label></li>
+        <li><label><input type="checkbox" /> Launch <code>nintendogs_native</code> (Vanilla or Archipelago / Play Solo build)</label></li>
+        <li><label><input type="checkbox" /> Optional: Configure 16:9 PiP layout, 60 FPS, and No-Mic Voice Command hotkeys</label></li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>2. Archipelago YAML Builder</h2>
+      <div class="form-row">
+        <label>Player Name <input id="slotName" type="text" value="Trainer1" /></label>
+        <label>Edition
+          <select id="edition">
+            <option value="dachshund">Dachshund &amp; Friends (ADGE)</option>
+            <option value="chihuahua">Chihuahua &amp; Friends (AD3E)</option>
+            <option value="labrador">Lab &amp; Friends (AD2E)</option>
+            <option value="shiba">Shiba &amp; Friends (ADGJ)</option>
+            <option value="dalmatian">Dalmatian &amp; Friends (AD5E)</option>
+            <option value="best_friends">Best Friends (AD6E)</option>
+          </select>
+        </label>
+        <label>Goal
+          <select id="goal">
+            <option value="championship_sweep">Championship Sweep</option>
+            <option value="trainer_points">Master Trainer (TP)</option>
+            <option value="trophy_hunt">Trophy Collector</option>
+          </select>
+        </label>
+        <label>Trap Chance (%) <input id="trapChance" type="number" min="0" max="50" value="10" /></label>
+        <label><input id="walkBoxes" type="checkbox" checked /> Include Walk Presents</label>
+        <label><input id="trickMastery" type="checkbox" checked /> Include Trick Mastery</label>
+      </div>
+      <pre id="yamlPreview" class="code-box"></pre>
+      <button id="downloadYaml" class="btn">Download Nintendogs.yaml</button>
+    </section>
+
+    <section class="card wide">
+      <h2>3. Live Item &amp; Reachability Tracker</h2>
+      <div class="tracker-controls">
+        <button class="pill" data-item="disc">Disc Permits: <span id="cnt-disc">0</span>/4</button>
+        <button class="pill" data-item="agility">Agility Permits: <span id="cnt-agility">0</span>/4</button>
+        <button class="pill" data-item="obedience">Obedience Permits: <span id="cnt-obedience">0</span>/4</button>
+        <button class="pill" data-item="flying_disc">Flying Disc: <span id="cnt-flying_disc">No</span></button>
+        <button class="pill" data-item="trick_book">Trick Books: <span id="cnt-trick_book">0</span>/2</button>
+        <button class="pill reset" id="resetTracker">Reset</button>
+      </div>
+      <div id="locationList" class="locations"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

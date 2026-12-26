@@ -1,0 +1,266 @@
+#include "ds_audio.h"
+
+#include <math.h>
+#include <string.h>
+
+static DsAudioMixer g_mixer;
+static bool g_mixer_init = false;
+static DsMicState g_mic;
+static bool g_mic_init = false;
+
+static uint32_t read_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int16_t read_s16_le(const uint8_t *p) {
+    return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static int16_t clamp_s16(int32_t v) {
+    if (v < -32768) return -32768;
+    if (v > 32767) return 32767;
+    return (int16_t)v;
+}
+
+bool ds_parse_sdat(const uint8_t *buf, size_t size, DsSdatInfo *out) {
+    if (!buf || !out || size < 64u) return false;
+    if (memcmp(buf, "SDAT", 4) != 0) return false;
+    memset(out, 0, sizeof(*out));
+    out->file_size   = read_u32_le(buf + 8);
+    out->symb_offset = read_u32_le(buf + 16);
+    out->info_offset = read_u32_le(buf + 24);
+    out->fat_offset  = read_u32_le(buf + 32);
+    out->file_offset = read_u32_le(buf + 40);
+
+    if (out->fat_offset + 12u <= size && memcmp(buf + out->fat_offset, "FAT ", 4) == 0) {
+        out->fat_entry_count = read_u32_le(buf + out->fat_offset + 8);
+    }
+    return true;
+}
+
+bool ds_sdat_get_fat_entry(const uint8_t *buf, size_t size, const DsSdatInfo *info,
+                           uint32_t file_id, DsSdatFatEntry *out) {
+    if (!buf || !info || !out || file_id >= info->fat_entry_count) return false;
+    size_t entry_off = (size_t)info->fat_offset + 12u + (size_t)file_id * 16u;
+    if (entry_off + 8u > size) return false;
+    out->offset = read_u32_le(buf + entry_off);
+    out->size   = read_u32_le(buf + entry_off + 4);
+    return (out->offset + out->size <= size);
+}
+
+/* Standard IMA-ADPCM tables (DS hardware SWAV/STRM format). */
+static const int8_t kImaIndexTable[16] = {
+    -1, -1, -1, -1, 2, 4, 6, 8,
+    -1, -1, -1, -1, 2, 4, 6, 8
+};
+
+static const int16_t kImaStepTable[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
+    34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
+    157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544,
+    598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878,
+    2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+    6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818,
+    18500, 20350, 22385, 24623, 27086, 29794, 32767
+};
+
+size_t ds_decode_ima_adpcm(const uint8_t *src, size_t src_bytes, int16_t *dst_pcm, size_t max_samples) {
+    if (!src || !dst_pcm || src_bytes < 4u || max_samples == 0u) return 0u;
+    int32_t predictor = read_s16_le(src);
+    int32_t step_idx = src[2] & 0x7F;
+    if (step_idx > 88) step_idx = 88;
+
+    size_t out_count = 0;
+    for (size_t i = 4; i < src_bytes && out_count < max_samples; ++i) {
+        uint8_t byte = src[i];
+        for (int n = 0; n < 2 && out_count < max_samples; ++n) {
+            uint8_t code = (n == 0) ? (byte & 0x0Fu) : (byte >> 4);
+            int32_t step = kImaStepTable[step_idx];
+            int32_t diff = step >> 3;
+            if (code & 1) diff += step >> 2;
+            if (code & 2) diff += step >> 1;
+            if (code & 4) diff += step;
+            if (code & 8) predictor -= diff;
+            else          predictor += diff;
+            if (predictor > 32767) predictor = 32767;
+            if (predictor < -32768) predictor = -32768;
+            step_idx += kImaIndexTable[code];
+            if (step_idx < 0) step_idx = 0;
+            if (step_idx > 88) step_idx = 88;
+            dst_pcm[out_count++] = (int16_t)predictor;
+        }
+    }
+    return out_count;
+}
+
+DsAudioMixer *ds_audio_get_mixer(void) {
+    if (!g_mixer_init) {
+        ds_audio_mixer_init(&g_mixer, DS_AUDIO_SAMPLE_RATE);
+        g_mixer_init = true;
+    }
+    return &g_mixer;
+}
+
+void ds_audio_mixer_init(DsAudioMixer *m, uint32_t output_rate) {
+    if (!m) return;
+    memset(m, 0, sizeof(*m));
+    m->output_rate = output_rate ? output_rate : DS_AUDIO_SAMPLE_RATE;
+    m->master_volume = 127;
+}
+
+int ds_audio_play_pcm16(DsAudioMixer *m, int channel, const int16_t *pcm,
+                        uint32_t length_samples, uint32_t sample_rate,
+                        uint8_t volume, uint8_t pan, bool loop, uint32_t loop_start) {
+    if (!m || !pcm || length_samples == 0u || sample_rate == 0u) return -1;
+    if (channel < 0 || channel >= DS_AUDIO_CHANNELS) {
+        channel = -1;
+        for (int i = 0; i < DS_AUDIO_CHANNELS; ++i) {
+            if (!m->ch[i].active) {
+                channel = i;
+                break;
+            }
+        }
+        if (channel < 0) channel = 0;
+    }
+    DsAudioChannel *c = &m->ch[channel];
+    c->active = true;
+    c->loop = loop;
+    c->pcm16 = pcm;
+    c->length_samples = length_samples;
+    c->loop_start = (loop_start < length_samples) ? loop_start : 0u;
+    c->pos = 0.0;
+    c->step = (double)sample_rate / (double)m->output_rate;
+    c->volume = (volume > 127) ? 127 : volume;
+    c->pan = (pan > 127) ? 127 : pan;
+    return channel;
+}
+
+void ds_audio_stop_channel(DsAudioMixer *m, int channel) {
+    if (!m || channel < 0 || channel >= DS_AUDIO_CHANNELS) return;
+    m->ch[channel].active = false;
+}
+
+void ds_audio_mix(DsAudioMixer *m, int16_t *out_stereo, size_t frame_count) {
+    if (!m || !out_stereo || frame_count == 0u) return;
+    float master = (float)m->master_volume / 127.0f;
+
+    for (size_t f = 0; f < frame_count; ++f) {
+        float acc_l = 0.0f;
+        float acc_r = 0.0f;
+
+        for (int i = 0; i < DS_AUDIO_CHANNELS; ++i) {
+            DsAudioChannel *c = &m->ch[i];
+            if (!c->active || !c->pcm16) continue;
+
+            uint32_t idx = (uint32_t)c->pos;
+            if (idx >= c->length_samples) {
+                if (c->loop) {
+                    c->pos = (double)c->loop_start;
+                    idx = c->loop_start;
+                } else {
+                    c->active = false;
+                    continue;
+                }
+            }
+
+            float sample = (float)c->pcm16[idx] * ((float)c->volume / 127.0f);
+            float pan_r = (float)c->pan / 127.0f;
+            float pan_l = 1.0f - pan_r;
+            acc_l += sample * pan_l;
+            acc_r += sample * pan_r;
+
+            c->pos += c->step;
+        }
+
+        out_stereo[f * 2 + 0] = clamp_s16((int32_t)(acc_l * master));
+        out_stereo[f * 2 + 1] = clamp_s16((int32_t)(acc_r * master));
+    }
+}
+
+DsMicState *ds_mic_get_state(void) {
+    if (!g_mic_init) {
+        ds_mic_init(&g_mic);
+        g_mic_init = true;
+    }
+    return &g_mic;
+}
+
+void ds_mic_init(DsMicState *mic) {
+    if (!mic) return;
+    memset(mic, 0, sizeof(*mic));
+    mic->no_mic_fallback_enabled = true; /* Enabled by default on PC for accessibility */
+}
+
+void ds_mic_set_fallback_mode(DsMicState *mic, bool enabled) {
+    if (!mic) return;
+    mic->no_mic_fallback_enabled = enabled;
+}
+
+void ds_mic_push_samples(DsMicState *mic, const int16_t *samples, size_t count) {
+    if (!mic || !samples) return;
+    for (size_t i = 0; i < count; ++i) {
+        mic->ring[mic->write_pos] = samples[i];
+        mic->write_pos = (mic->write_pos + 1u) % DS_MIC_RING_CAPACITY;
+    }
+}
+
+int16_t ds_mic_read_latest(const DsMicState *mic) {
+    if (!mic) return 0;
+    size_t idx = (mic->write_pos == 0u) ? (DS_MIC_RING_CAPACITY - 1u) : (mic->write_pos - 1u);
+    return mic->ring[idx];
+}
+
+float ds_mic_get_rms_level(const DsMicState *mic, size_t window_samples) {
+    if (!mic || window_samples == 0u) return 0.0f;
+    if (window_samples > DS_MIC_RING_CAPACITY) window_samples = DS_MIC_RING_CAPACITY;
+    double sum_sq = 0.0;
+    for (size_t i = 0; i < window_samples; ++i) {
+        size_t idx = (mic->write_pos + DS_MIC_RING_CAPACITY - 1u - i) % DS_MIC_RING_CAPACITY;
+        double s = (double)mic->ring[idx] / 32768.0;
+        sum_sq += s * s;
+    }
+    return (float)sqrt(sum_sq / (double)window_samples);
+}
+
+void ds_mic_trigger_voice_command(DsMicState *mic, DsVoiceCommand cmd) {
+    if (!mic || cmd <= DS_VOICE_CMD_NONE || cmd >= DS_VOICE_CMD_COUNT) return;
+    mic->pending_command = cmd;
+    mic->command_ttl_frames = 60u;
+
+    /* Synthesize a brief deterministic 256-sample tone burst into the mic ring buffer
+     * so DS microphone level detectors also register voice activity. */
+    int16_t burst[256];
+    double freq = 220.0 + (double)cmd * 55.0;
+    for (size_t i = 0; i < 256u; ++i) {
+        double t = (double)i / 8000.0;
+        burst[i] = (int16_t)(sin(2.0 * 3.14159265358979323846 * freq * t) * 16000.0);
+    }
+    ds_mic_push_samples(mic, burst, 256u);
+}
+
+DsVoiceCommand ds_mic_consume_voice_command(DsMicState *mic) {
+    if (!mic) return DS_VOICE_CMD_NONE;
+    DsVoiceCommand cmd = mic->pending_command;
+    mic->pending_command = DS_VOICE_CMD_NONE;
+    mic->command_ttl_frames = 0u;
+    return cmd;
+}
+
+const char *ds_voice_command_name(DsVoiceCommand cmd) {
+    static const char *kNames[DS_VOICE_CMD_COUNT] = {
+        "None",
+        "Call Dog",
+        "Sit",
+        "Shake",
+        "Lie Down",
+        "Roll Over",
+        "Spin",
+        "Jump",
+        "Speak",
+        "Play Dead",
+        "Beg"
+    };
+    if ((int)cmd < 0 || cmd >= DS_VOICE_CMD_COUNT) return "Unknown";
+    return kNames[cmd];
+}

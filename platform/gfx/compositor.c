@@ -1,0 +1,216 @@
+#include "compositor.h"
+
+#include <stddef.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <GL/gl.h>
+#elif defined(__APPLE__)
+#include <OpenGL/gl.h>
+#else
+#include <GL/gl.h>
+#endif
+
+void ds_compositor_default_config(DsCompositorConfig *cfg) {
+    if (!cfg) return;
+    cfg->layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
+    cfg->pip_corner = DS_PIP_TOP_RIGHT;
+    cfg->pip_scale = 0.28f;
+    cfg->filter = DS_FILTER_LINEAR;
+    cfg->swap_screens = false;
+}
+
+static DsScreenRect fit_aspect(int area_x, int area_y, int area_w, int area_h, int src_w, int src_h) {
+    DsScreenRect r = {area_x, area_y, area_w, area_h};
+    if (area_w <= 0 || area_h <= 0 || src_w <= 0 || src_h <= 0) {
+        r.w = 0;
+        r.h = 0;
+        return r;
+    }
+    if (area_w * src_h > area_h * src_w) {
+        r.h = area_h;
+        r.w = (area_h * src_w) / src_h;
+        r.x = area_x + (area_w - r.w) / 2;
+        r.y = area_y;
+    } else {
+        r.w = area_w;
+        r.h = (area_w * src_h) / src_w;
+        r.x = area_x;
+        r.y = area_y + (area_h - r.h) / 2;
+    }
+    return r;
+}
+
+void ds_compositor_compute_layout(const DsCompositorConfig *cfg,
+                                  int window_w, int window_h,
+                                  DsCompositorLayout *out) {
+    if (!out) return;
+    DsCompositorConfig def;
+    if (!cfg) {
+        ds_compositor_default_config(&def);
+        cfg = &def;
+    }
+
+    DsScreenRect primary = {0, 0, window_w, window_h};
+    DsScreenRect secondary = {0, 0, 0, 0};
+
+    switch (cfg->layout) {
+    case PLATFORM_LAYOUT_STACKED: {
+        DsScreenRect full = fit_aspect(0, 0, window_w, window_h, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT * 2);
+        int half_h = full.h / 2;
+        primary.x = full.x;
+        primary.y = full.y;
+        primary.w = full.w;
+        primary.h = half_h;
+        secondary.x = full.x;
+        secondary.y = full.y + half_h;
+        secondary.w = full.w;
+        secondary.h = full.h - half_h;
+        break;
+    }
+    case PLATFORM_LAYOUT_SIDE_BY_SIDE: {
+        DsScreenRect full = fit_aspect(0, 0, window_w, window_h, DS_SCREEN_WIDTH * 2, DS_SCREEN_HEIGHT);
+        int half_w = full.w / 2;
+        primary.x = full.x;
+        primary.y = full.y;
+        primary.w = half_w;
+        primary.h = full.h;
+        secondary.x = full.x + half_w;
+        secondary.y = full.y;
+        secondary.w = full.w - half_w;
+        secondary.h = full.h;
+        break;
+    }
+    case PLATFORM_LAYOUT_WIDESCREEN_PIP:
+    default: {
+        /* Primary (bottom interactive touch/3D screen in Nintendogs) fills the 16:9 viewport;
+         * Secondary (top info screen) sits as a clean 4:3 Picture-in-Picture overlay. */
+        primary.x = 0;
+        primary.y = 0;
+        primary.w = window_w;
+        primary.h = window_h;
+
+        float scale = cfg->pip_scale;
+        if (scale < 0.15f) scale = 0.15f;
+        if (scale > 0.45f) scale = 0.45f;
+        int pip_h = (int)((float)window_h * scale);
+        int pip_w = (pip_h * DS_SCREEN_WIDTH) / DS_SCREEN_HEIGHT;
+        int margin = window_h / 40;
+        if (margin < 8) margin = 8;
+
+        secondary.w = pip_w;
+        secondary.h = pip_h;
+        switch (cfg->pip_corner) {
+        case DS_PIP_TOP_LEFT:
+            secondary.x = margin;
+            secondary.y = margin;
+            break;
+        case DS_PIP_BOTTOM_LEFT:
+            secondary.x = margin;
+            secondary.y = window_h - pip_h - margin;
+            break;
+        case DS_PIP_BOTTOM_RIGHT:
+            secondary.x = window_w - pip_w - margin;
+            secondary.y = window_h - pip_h - margin;
+            break;
+        case DS_PIP_TOP_RIGHT:
+        default:
+            secondary.x = window_w - pip_w - margin;
+            secondary.y = margin;
+            break;
+        }
+        /* In Nintendogs, the Bottom screen is the primary 3D/touch canvas. */
+        if (!cfg->swap_screens) {
+            out->bottom_rect = primary;
+            out->top_rect = secondary;
+            return;
+        }
+        break;
+    }
+    }
+
+    if (cfg->swap_screens) {
+        out->top_rect = secondary;
+        out->bottom_rect = primary;
+    } else {
+        out->top_rect = primary;
+        out->bottom_rect = secondary;
+    }
+}
+
+bool ds_compositor_window_to_touch(const DsCompositorLayout *layout,
+                                   int wx, int wy,
+                                   uint16_t *out_ds_x, uint16_t *out_ds_y) {
+    if (!layout || !out_ds_x || !out_ds_y) return false;
+    const DsScreenRect *r = &layout->bottom_rect;
+    if (r->w <= 0 || r->h <= 0) return false;
+    if (wx < r->x || wy < r->y || wx >= r->x + r->w || wy >= r->y + r->h) return false;
+
+    int dx = ((wx - r->x) * DS_SCREEN_WIDTH) / r->w;
+    int dy = ((wy - r->y) * DS_SCREEN_HEIGHT) / r->h;
+    if (dx < 0) dx = 0;
+    if (dx >= DS_SCREEN_WIDTH) dx = DS_SCREEN_WIDTH - 1;
+    if (dy < 0) dy = 0;
+    if (dy >= DS_SCREEN_HEIGHT) dy = DS_SCREEN_HEIGHT - 1;
+
+    *out_ds_x = (uint16_t)dx;
+    *out_ds_y = (uint16_t)dy;
+    return true;
+}
+
+static GLuint g_tex_top = 0;
+static GLuint g_tex_bot = 0;
+
+static void draw_textured_rect(GLuint *tex_id, const DsScreenRect *r, int window_w, int window_h,
+                               const uint32_t *rgba, int tex_w, int tex_h, DsScreenFilter filter) {
+    if (!rgba || r->w <= 0 || r->h <= 0 || tex_w <= 0 || tex_h <= 0) return;
+    if (*tex_id == 0) {
+        glGenTextures(1, tex_id);
+    }
+    glBindTexture(GL_TEXTURE_2D, *tex_id);
+    GLint gl_filter = (filter == DS_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex_w, tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+
+    float x0 = (2.0f * (float)r->x / (float)window_w) - 1.0f;
+    float x1 = (2.0f * (float)(r->x + r->w) / (float)window_w) - 1.0f;
+    float y0 = 1.0f - (2.0f * (float)r->y / (float)window_h);
+    float y1 = 1.0f - (2.0f * (float)(r->y + r->h) / (float)window_h);
+
+    glBegin(GL_QUADS);
+    glTexCoord2f(0.0f, 0.0f); glVertex2f(x0, y0);
+    glTexCoord2f(1.0f, 0.0f); glVertex2f(x1, y0);
+    glTexCoord2f(1.0f, 1.0f); glVertex2f(x1, y1);
+    glTexCoord2f(0.0f, 1.0f); glVertex2f(x0, y1);
+    glEnd();
+}
+
+void ds_compositor_present_gl(const DsCompositorConfig *cfg,
+                              int window_w, int window_h,
+                              const uint32_t *top_rgba, int top_w, int top_h,
+                              const uint32_t *bot_rgba, int bot_w, int bot_h) {
+    if (window_w <= 0 || window_h <= 0) return;
+
+    DsCompositorLayout layout;
+    ds_compositor_compute_layout(cfg, window_w, window_h, &layout);
+    DsScreenFilter filter = cfg ? cfg->filter : DS_FILTER_LINEAR;
+
+    glViewport(0, 0, window_w, window_h);
+    glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_TEXTURE_2D);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+    if (cfg && cfg->layout == PLATFORM_LAYOUT_WIDESCREEN_PIP) {
+        /* Draw primary bottom screen first, then PiP top screen on top. */
+        draw_textured_rect(&g_tex_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+        draw_textured_rect(&g_tex_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+    } else {
+        draw_textured_rect(&g_tex_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+        draw_textured_rect(&g_tex_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+    }
+
+    glDisable(GL_TEXTURE_2D);
+}

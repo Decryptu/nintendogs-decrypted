@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        ap: ["OFF", "ON"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev
+
+      - name: Configure (AP=${{ matrix.ap }})
+        run: cmake -S . -B build -G Ninja -DNINTENDOGS_AP=${{ matrix.ap }}
+
+      - name: Build (AP=${{ matrix.ap }})
+        run: cmake --build build
+
+      - name: Run CTest (AP=${{ matrix.ap }})
+        run: ctest --test-dir build --output-on-failure
+
+  apworld-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest apworld/tests -v

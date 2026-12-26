@@ -33,15 +33,14 @@ if(NINTENDOGS_RELEASE_BUILD)
     target_compile_definitions(nintendogs_config INTERFACE NINTENDOGS_RELEASE_BUILD=1)
 endif()
 
-# Placeholder library targets for Milestone 1 bring-up.
-# As Nitro SDK shims, platform backends, and ported game modules land,
-# add their subdirectories here:
-#   add_subdirectory(platform)
-#   add_subdirectory(game)
-#   if(NINTENDOGS_AP)
-#       add_subdirectory(ap)
-#   endif()
+add_subdirectory(platform)
+add_subdirectory(game)
+
+if(NINTENDOGS_AP)
+    add_subdirectory(ap)
+endif()
 
 if(NINTENDOGS_BUILD_TESTS)
     enable_testing()
+    add_subdirectory(tests)
 endif()

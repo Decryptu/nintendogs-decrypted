@@ -1,0 +1,22 @@
+# Player configuration template for Nintendogs Decrypted (Archipelago)
+name: Trainer{number}
+description: Default Nintendogs Decrypted multiworld configuration
+game: Nintendogs
+requires:
+  version: 0.5.0
+
+Nintendogs:
+  # Goal: championship_sweep | trainer_points | trophy_hunt
+  goal: championship_sweep
+  # Used when goal is trophy_hunt (3..15)
+  required_trophies: 10
+  # Used when goal is trainer_points (2000..20000)
+  trainer_points_goal: 14000
+  # Include walk present boxes as locations
+  include_walk_boxes: true
+  # Include trick mastery as locations
+  include_trick_mastery: true
+  # Percentage of filler slots replaced by traps (0..50)
+  trap_chance: 10
+  # Target DS edition: dachshund | chihuahua | labrador | shiba | dalmatian | best_friends
+  edition: dachshund

@@ -1,0 +1,81 @@
+const state = { disc: 0, agility: 0, obedience: 0, flying_disc: 0, trick_book: 0 };
+
+const CONTEST_TYPES = ["Disc", "Agility", "Obedience"];
+const CONTEST_CLASSES = ["Beginner", "Open", "Expert", "Master", "Championship"];
+
+function buildYaml() {
+  const name = document.getElementById("slotName").value.trim() || "Trainer1";
+  const edition = document.getElementById("edition").value;
+  const goal = document.getElementById("goal").value;
+  const trap = document.getElementById("trapChance").value;
+  const walk = document.getElementById("walkBoxes").checked;
+  const tricks = document.getElementById("trickMastery").checked;
+
+  return `name: ${name}
+game: Nintendogs
+requires:
+  version: 0.5.0
+
+Nintendogs:
+  goal: ${goal}
+  required_trophies: 10
+  trainer_points_goal: 14000
+  include_walk_boxes: ${walk}
+  include_trick_mastery: ${tricks}
+  trap_chance: ${trap}
+  edition: ${edition}
+`;
+}
+
+function refreshYaml() {
+  document.getElementById("yamlPreview").textContent = buildYaml();
+}
+
+function renderTracker() {
+  document.getElementById("cnt-disc").textContent = state.disc;
+  document.getElementById("cnt-agility").textContent = state.agility;
+  document.getElementById("cnt-obedience").textContent = state.obedience;
+  document.getElementById("cnt-flying_disc").textContent = state.flying_disc ? "Yes" : "No";
+  document.getElementById("cnt-trick_book").textContent = state.trick_book;
+
+  const list = document.getElementById("locationList");
+  list.innerHTML = "";
+  for (const ctype of CONTEST_TYPES) {
+    const key = ctype.toLowerCase();
+    for (let i = 0; i < CONTEST_CLASSES.length; ++i) {
+      const ok = i === 0 || (state[key] >= i && (ctype !== "Disc" || state.flying_disc >= 1));
+      const el = document.createElement("div");
+      el.className = `loc-item ${ok ? "reachable" : "locked"}`;
+      el.textContent = `${ctype} ${CONTEST_CLASSES[i]} Gold`;
+      list.appendChild(el);
+    }
+  }
+}
+
+document.querySelectorAll("#slotName,#edition,#goal,#trapChance,#walkBoxes,#trickMastery")
+  .forEach(el => el.addEventListener("input", refreshYaml));
+
+document.getElementById("downloadYaml").addEventListener("click", () => {
+  const blob = new Blob([buildYaml()], { type: "text/yaml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "Nintendogs.yaml";
+  a.click();
+});
+
+document.querySelectorAll(".pill[data-item]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const k = btn.dataset.item;
+    const max = k === "flying_disc" ? 1 : (k === "trick_book" ? 2 : 4);
+    state[k] = (state[k] + 1) % (max + 1);
+    renderTracker();
+  });
+});
+
+document.getElementById("resetTracker").addEventListener("click", () => {
+  Object.keys(state).forEach(k => state[k] = 0);
+  renderTracker();
+});
+
+refreshYaml();
+renderTracker();
