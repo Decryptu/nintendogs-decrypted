@@ -45,9 +45,9 @@ typedef struct SceneRuntime {
     float toy_throw_timer;
     int current_breed_idx;
 
-    int16_t *rom_sfx_pcm;
-    uint32_t rom_sfx_samples;
-    uint32_t rom_sfx_rate;
+    int16_t *rom_sfx_pcm[4];
+    uint32_t rom_sfx_samples[4];
+    uint32_t rom_sfx_rate[4];
 
     char toast_text[96];
     float toast_timer;

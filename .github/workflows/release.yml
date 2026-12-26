@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat: win64
+          - os: ubuntu-latest
+            plat: linux-x64
+          - os: macos-latest
+            plat: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev
+
+      - name: Configure & Build Vanilla
+        run: |
+          cmake -S . -B build -G Ninja -DNINTENDOGS_AP=OFF -DNINTENDOGS_RELEASE_BUILD=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: Configure & Build Archipelago
+        run: |
+          cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON -DNINTENDOGS_RELEASE_BUILD=ON
+          cmake --build build-ap
+          ctest --test-dir build-ap --output-on-failure
+
+      - name: Package clean artifacts
+        run: python3 tools/package_release.py || python tools/package_release.py
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

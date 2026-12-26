@@ -14,6 +14,7 @@ typedef struct NsbmdVertex {
     float nx, ny, nz;
     float u, v;
     float r, g, b;
+    uint8_t bone_idx;
 } NsbmdVertex;
 
 typedef struct NsbmdSubmesh {
@@ -58,6 +59,11 @@ void nsbmd_free(NsbmdModel *model);
 void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
                    float aspect, float yaw_deg, float pitch_deg, float zoom,
                    float offset_y, bool highlight_pet, bool clear_depth);
+
+/* Same as nsbmd_draw_gl, with live per-bone breathing/tail-wag/head-nod phase (anim_time). */
+void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
+                            float aspect, float yaw_deg, float pitch_deg, float zoom,
+                            float offset_y, float anim_time, bool highlight_pet, bool clear_depth);
 
 #ifdef __cplusplus
 }

@@ -460,6 +460,7 @@ static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t d
                 }
                 v.u = cur_u; v.v = cur_v;
                 v.r = cur_r; v.g = cur_g; v.b = cur_b;
+                v.bone_idx = (uint8_t)(cur_mtx & 31);
 
                 if (prim_mode == 0) { /* TRIANGLES */
                     ring[ring_cnt++] = v;
@@ -892,6 +893,13 @@ static void gl_perspective(float fovy_deg, float aspect, float znear, float zfar
 void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
                    float aspect, float yaw_deg, float pitch_deg, float zoom,
                    float offset_y, bool highlight_pet, bool clear_depth) {
+    nsbmd_draw_gl_animated(model, vp_x, vp_y, vp_w, vp_h, aspect, yaw_deg, pitch_deg,
+                           zoom, offset_y, 0.0f, highlight_pet, clear_depth);
+}
+
+void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
+                            float aspect, float yaw_deg, float pitch_deg, float zoom,
+                            float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
     if (!model || !model->vertices || model->vertex_count < 3u || vp_w <= 0 || vp_h <= 0) return;
 
     glViewport(vp_x, vp_y, vp_w, vp_h);
@@ -964,6 +972,11 @@ void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
         float inv_w = tex ? (1.0f / (float)tex->width) : 1.0f;
         float inv_h = tex ? (1.0f / (float)tex->height) : 1.0f;
 
+        float wag_amp = (anim_time > 0.0f) ? (highlight_pet ? 0.06f : 0.025f) * radius : 0.0f;
+        float wag_spd = highlight_pet ? 14.0f : 7.0f;
+        float wag_val = sinf(anim_time * wag_spd) * wag_amp;
+        float breath_val = (anim_time > 0.0f) ? (sinf(anim_time * 3.0f) * 0.012f * radius) : 0.0f;
+
         glBegin(GL_TRIANGLES);
         for (uint32_t i = sm->first_vertex; i < sm->first_vertex + sm->vertex_count; ++i) {
             const NsbmdVertex *v = &model->vertices[i];
@@ -981,7 +994,18 @@ void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
             if (b > 1.0f) b = 1.0f;
             glColor3f(r, g, b);
             if (tex) glTexCoord2f(v->u * inv_w, v->v * inv_h);
-            glVertex3f(v->x, v->y, v->z);
+
+            float vx = v->x, vy = v->y, vz = v->z;
+            if (anim_time > 0.0f) {
+                /* Gentle chest breathing + lively tail/ear/head motion by bone group */
+                vy += breath_val * (v->bone_idx > 0 ? 1.0f : 0.3f);
+                if (v->bone_idx >= 22) {
+                    vx += wag_val;
+                } else if (v->bone_idx >= 12 && v->bone_idx <= 19) {
+                    vy += wag_val * 0.35f;
+                }
+            }
+            glVertex3f(vx, vy, vz);
         }
         glEnd();
     }

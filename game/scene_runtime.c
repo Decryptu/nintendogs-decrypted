@@ -214,16 +214,21 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
         rt->toy_model_loaded = rom_load_nsbmd_model("/Item/BallA.narc", &rt->toy_model);
         rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
-        bool sfx_ok = rom_load_sdat_swav(0, 0, &rt->rom_sfx_pcm, &rt->rom_sfx_samples, &rt->rom_sfx_rate);
+        int sfx_loaded = 0;
+        for (uint32_t si = 0; si < 4u; ++si) {
+            if (rom_load_sdat_swav(0, si, &rt->rom_sfx_pcm[si], &rt->rom_sfx_samples[si], &rt->rom_sfx_rate[si])) {
+                sfx_loaded++;
+            }
+        }
         printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex), Toy=%s (%u verts)\n",
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
                rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count,
                rt->toy_model_loaded ? "OK" : "N/A", rt->toy_model.vertex_count);
-        printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0][0]=%s (%u samples @ %u Hz)\n",
+        printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0]=%d/4 samples loaded\n",
                rt->hop_anim_loaded ? rt->hop_anim.name : "none",
                rt->hop_anim_loaded ? "OK" : "N/A",
                rt->hop_anim.num_frames, rt->hop_anim.num_nodes,
-               sfx_ok ? "OK" : "Fallback", rt->rom_sfx_samples, rt->rom_sfx_rate);
+               sfx_loaded);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
 }
@@ -234,8 +239,10 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
     if (rt->toy_model_loaded) nsbmd_free(&rt->toy_model);
     if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
-    free(rt->rom_sfx_pcm);
-    rt->rom_sfx_pcm = NULL;
+    for (int i = 0; i < 4; ++i) {
+        free(rt->rom_sfx_pcm[i]);
+        rt->rom_sfx_pcm[i] = NULL;
+    }
     rt->dog_model_loaded = false;
     rt->room_model_loaded = false;
     rt->toy_model_loaded = false;
@@ -261,9 +268,9 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
                       aspect, yaw * 0.25f, 14.0f, 3.4f, -0.15f, false, true);
     }
-    nsbmd_draw_gl(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                  aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
-                  rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
+                           aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
+                           rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
     if (rt->toy_model_loaded && rt->toy_throw_timer > 0.0f) {
         float phase = (2.5f - rt->toy_throw_timer) / 2.5f;
@@ -271,6 +278,15 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         float spin = phase * 720.0f;
         nsbmd_draw_gl(&rt->toy_model, r->x, gl_y, r->w, r->h,
                       aspect, spin, 20.0f, 3.8f, -0.35f + arc_y, false, false);
+    }
+}
+
+static void play_retail_sfx(const SceneRuntime *rt, int slot, float fallback_hz) {
+    if (rt && slot >= 0 && slot < 4 && rt->rom_sfx_pcm[slot] && rt->rom_sfx_samples[slot] > 0u) {
+        ds_audio_play_pcm16(ds_audio_get_mixer(), -1, rt->rom_sfx_pcm[slot],
+                            rt->rom_sfx_samples[slot], rt->rom_sfx_rate[slot], 110, 64, false, 0u);
+    } else {
+        play_ui_chime(fallback_hz);
     }
 }
 
@@ -401,12 +417,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if (in->touch_down && dog >= 0) {
             if (touch_click) {
                 game_pet_dog(&rt->gs, dog, 0.9f);
-                if (rt->rom_sfx_pcm && rt->rom_sfx_samples > 0u) {
-                    ds_audio_play_pcm16(ds_audio_get_mixer(), -1, rt->rom_sfx_pcm,
-                                        rt->rom_sfx_samples, rt->rom_sfx_rate, 110, 64, false, 0u);
-                } else {
-                    play_ui_chime(660.0f);
-                }
+                play_retail_sfx(rt, 0, 660.0f);
                 printf("[Pet] You petted %s! (Affection=%d, TP=%u)\n",
                        rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
                 fflush(stdout);
@@ -427,6 +438,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             if (rt->gs.inventory[0] == 0) rt->gs.inventory[0] = 3;
             game_feed_dog(&rt->gs, dog, 0);
             game_give_water(&rt->gs, dog);
+            play_retail_sfx(rt, 1, 520.0f);
+            scene_runtime_show_toast(rt, "FED AND WATERED!");
             printf("[Care] Fed & watered %s! (Hunger=%d, Thirst=%d)\n",
                    rt->gs.dogs[dog].name, rt->gs.dogs[dog].hunger, rt->gs.dogs[dog].thirst);
             fflush(stdout);
@@ -442,6 +455,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             game_play_toy(&rt->gs, dog, 10);
             rt->pet_sparkle = 1.0f;
             rt->toy_throw_timer = 2.5f;
+            play_retail_sfx(rt, 2, 740.0f);
             scene_runtime_show_toast(rt, "THREW TENNIS BALL!");
             printf("[Toy] Played Tennis Ball with %s! (Affection=%d, TP=%u)\n",
                    rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
