@@ -264,7 +264,11 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
         rt->disc_model_loaded = rom_load_nsbmd_model("/Item/FrisbeeA.narc", &rt->disc_model);
         rt->trophy_model_loaded = rom_load_nsbmd_model("/Item/TrophyGD.narc", &rt->trophy_model);
         rt->sponge_model_loaded = rom_load_nsbmd_model("/Item/Sponge.narc", &rt->sponge_model);
-        rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
+        int anims_ok = 0;
+        for (int ai = 0; ai < 6; ++ai) {
+            rt->dog_anims_loaded[ai] = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", (uint32_t)(4 + ai), &rt->dog_anims[ai]);
+            if (rt->dog_anims_loaded[ai]) anims_ok++;
+        }
         int sfx_loaded = 0;
         for (uint32_t si = 0; si < 4u; ++si) {
             if (rom_load_sdat_swav(0, si, &rt->rom_sfx_pcm[si], &rt->rom_sfx_samples[si], &rt->rom_sfx_rate[si])) {
@@ -275,11 +279,8 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
                rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count,
                rt->toy_model.vertex_count, rt->disc_model.vertex_count, rt->trophy_model.vertex_count);
-        printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0]=%d/4 samples loaded\n",
-               rt->hop_anim_loaded ? rt->hop_anim.name : "none",
-               rt->hop_anim_loaded ? "OK" : "N/A",
-               rt->hop_anim.num_frames, rt->hop_anim.num_nodes,
-               sfx_loaded);
+        printf("Retail Anim/SFX: NSBCA=%d/6 clips loaded (hop_h + jump_a..e), SWAR[0]=%d/4 samples loaded\n",
+               anims_ok, sfx_loaded);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
 }
@@ -297,7 +298,10 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->trophy_model_loaded) nsbmd_free(&rt->trophy_model);
     if (rt->sponge_model_loaded) nsbmd_free(&rt->sponge_model);
     if (rt->acce_model_loaded) nsbmd_free(&rt->acce_model);
-    if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
+    for (int ai = 0; ai < 6; ++ai) {
+        if (rt->dog_anims_loaded[ai]) nsbca_free(&rt->dog_anims[ai]);
+        rt->dog_anims_loaded[ai] = false;
+    }
     for (int i = 0; i < 4; ++i) {
         free(rt->rom_sfx_pcm[i]);
         rt->rom_sfx_pcm[i] = NULL;
@@ -309,7 +313,6 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     rt->trophy_model_loaded = false;
     rt->sponge_model_loaded = false;
     rt->acce_model_loaded = false;
-    rt->hop_anim_loaded = false;
 }
 
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
@@ -322,8 +325,9 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     int gl_y = window_h - (r->y + r->h);
 
     float anim_y = 0.0f, anim_z = 0.0f;
-    if (rt->hop_anim_loaded) {
-        nsbca_sample_root(&rt->hop_anim, rt->anim_time * 30.0f, &anim_y, &anim_z);
+    int aidx = rt->active_anim_idx % 6;
+    if (rt->dog_anims_loaded[aidx]) {
+        nsbca_sample_root(&rt->dog_anims[aidx], rt->anim_time * 30.0f, &anim_y, &anim_z);
     }
     float bob = anim_y + rt->pet_sparkle * 0.08f;
     float yaw = rt->camera_yaw + sinf(rt->anim_time * 0.8f) * 12.0f;
@@ -531,11 +535,21 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
             hud_draw_rect(bx, (float)window_h - 32.0f, bw - 8.0f, 28.0f, 0.14f, 0.24f, 0.30f, 0.90f);
             hud_draw_text(bx + 10.0f, (float)window_h - 23.0f, 1.5f, kDockLabels[i], 0.95f, 0.98f, 1.0f, 1.0f);
         }
+    } else if (rt->scene == SCENE_KENNEL_ADOPT || rt->scene == SCENE_SHOP) {
+        const char *kSubDock[4] = {
+            (rt->scene == SCENE_KENNEL_ADOPT) ? "PREV BREED" : "PREV ROOM",
+            (rt->scene == SCENE_KENNEL_ADOPT) ? "ADOPT PUPPY" : "BUY ($200)",
+            (rt->scene == SCENE_KENNEL_ADOPT) ? "NEXT BREED" : "NEXT ROOM",
+            "BACK"
+        };
+        float bw = (float)window_w / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            float bx = (float)i * bw + 6.0f;
+            hud_draw_rect(bx, (float)window_h - 32.0f, bw - 12.0f, 28.0f, 0.14f, 0.26f, 0.30f, 0.90f);
+            hud_draw_text(bx + 14.0f, (float)window_h - 23.0f, 1.5f, kSubDock[i], 0.96f, 0.98f, 1.0f, 1.0f);
+        }
     } else {
         const char *hint = "CLICK/ENTER: CONTINUE  |  BACKSPACE: OPTIONS  |  Q: LAYOUT";
-        if (rt->scene == SCENE_KENNEL_ADOPT) {
-            hint = "UP/DOWN: PREVIEW BREED | CLICK/ENTER: ADOPT PUPPY | X: BACK | BKSP: OPTIONS";
-        }
         hud_draw_text(14.0f, (float)window_h - 23.0f, 1.5f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
     }
 
@@ -611,6 +625,16 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     }
 
     if (rt->options_open) {
+        if (touch_click) {
+            /* Map DS touch Y across centered options modal to rows 0..7, or close if outside */
+            if (in->touch_y >= 54u && in->touch_y <= 146u) {
+                int row = (int)((in->touch_y - 54u) / 11u);
+                if (row >= 0 && row < 8) rt->options_cursor = row;
+            } else {
+                rt->options_open = false;
+                return;
+            }
+        }
         if (pressed & PLATFORM_KEY_UP) {
             rt->options_cursor = (rt->options_cursor + 7) % 8;
         } else if (pressed & PLATFORM_KEY_DOWN) {
@@ -723,6 +747,14 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         break;
 
     case SCENE_KENNEL_ADOPT:
+        if (touch_click && in->touch_y >= 172u) {
+            int btn = (int)(in->touch_x / 64u);
+            if (btn == 0)      pressed |= PLATFORM_KEY_DOWN;
+            else if (btn == 1) pressed |= PLATFORM_KEY_A;
+            else if (btn == 2) pressed |= PLATFORM_KEY_UP;
+            else               pressed |= PLATFORM_KEY_B;
+            touch_click = false;
+        }
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
             int dir = (pressed & PLATFORM_KEY_UP) ? 1 : -1;
             rt->current_breed_idx = next_unlocked_breed(&rt->gs, rt->current_breed_idx, dir);
@@ -824,6 +856,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             DsVoiceCommand cmd = (DsVoiceCommand)rt->next_trick_idx;
             ds_mic_trigger_voice_command(ds_mic_get_state(), cmd);
             game_poll_mic_trick(&rt->gs, dog);
+            rt->active_anim_idx = (rt->active_anim_idx + 1) % 6;
+            rt->pet_sparkle = 1.0f;
             printf("[No-Mic Trick] Command '%s' performed! (Level=%u/3, TP=%u)\n",
                    ds_voice_command_name(cmd),
                    rt->gs.dogs[dog].trick_level[cmd - 1],
@@ -922,6 +956,14 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         break;
 
     case SCENE_SHOP:
+        if (touch_click && in->touch_y >= 172u) {
+            int btn = (int)(in->touch_x / 64u);
+            if (btn == 0)      pressed |= PLATFORM_KEY_LEFT;
+            else if (btn == 1) pressed |= PLATFORM_KEY_A;
+            else if (btn == 2) pressed |= PLATFORM_KEY_RIGHT;
+            else               pressed |= PLATFORM_KEY_B;
+            touch_click = false;
+        }
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN | PLATFORM_KEY_LEFT | PLATFORM_KEY_RIGHT)) {
             int dir = (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_RIGHT)) ? 1 : 7;
             rt->shop_preview_room = (rt->shop_preview_room + dir) % 8;

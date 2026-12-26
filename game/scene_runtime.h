@@ -42,8 +42,9 @@ typedef struct SceneRuntime {
     NsbmdModel companion_models[GAME_MAX_HOME_DOGS];
     bool room_model_loaded;
     NsbmdModel room_model;
-    bool hop_anim_loaded;
-    NsbcaAnim hop_anim;
+    bool dog_anims_loaded[6];
+    NsbcaAnim dog_anims[6]; /* Keep[4..9]: hop_h, jump_a..jump_e */
+    int active_anim_idx;
     bool toy_model_loaded;
     NsbmdModel toy_model;
     bool disc_model_loaded;
