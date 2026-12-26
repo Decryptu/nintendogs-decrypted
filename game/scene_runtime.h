@@ -42,15 +42,20 @@ typedef struct SceneRuntime {
     int16_t *rom_sfx_pcm;
     uint32_t rom_sfx_samples;
     uint32_t rom_sfx_rate;
+
+    char toast_text[96];
+    float toast_timer;
 } SceneRuntime;
 
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);
 void scene_runtime_shutdown(SceneRuntime *rt);
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene);
+void scene_runtime_show_toast(SceneRuntime *rt, const char *msg);
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec);
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
                                 int window_h, float aspect);
+void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int window_h);
 
 #ifdef __cplusplus
 }

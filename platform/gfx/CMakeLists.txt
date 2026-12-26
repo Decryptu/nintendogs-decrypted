@@ -3,6 +3,7 @@ add_library(nintendogs_gfx STATIC
     ds_3d.c
     nsbmd.c
     compositor.c
+    hud_overlay.c
 )
 
 target_include_directories(nintendogs_gfx PUBLIC

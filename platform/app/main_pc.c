@@ -40,6 +40,12 @@ static void host_audio_callback(int16_t *stereo_frames, size_t frame_count, void
     ds_audio_mix((DsAudioMixer *)userdata, stereo_frames, frame_count);
 }
 
+#ifdef NINTENDOGS_AP
+static void ap_toast_cb(const char *text, void *ud) {
+    scene_runtime_show_toast((SceneRuntime *)ud, text);
+}
+#endif
+
 static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     (void)stats;
     HostLoopCtx *ctx = (HostLoopCtx *)userdata;
@@ -56,7 +62,7 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     platform_app_get_input(ctx->app, &in);
     scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
 #ifdef NINTENDOGS_AP
-    if (ctx->ap) ap_bridge_poll(ctx->ap);
+    if (ctx->ap) ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
 #endif
 
     /* Render both DS 2D engines (with BG0 3D composited when active). */
@@ -75,6 +81,7 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         ds_compositor_compute_layout(&ctx->pc_cfg.compositor, ctx->width, ctx->height, &lay);
         float asp = pc_options_get_aspect(&ctx->pc_cfg, ctx->width, ctx->height);
         scene_runtime_render_gl_3d(&ctx->runtime, &lay, ctx->height, asp);
+        scene_runtime_render_gl_hud(&ctx->runtime, ctx->width, ctx->height);
         platform_app_present(ctx->app);
         platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
     }

@@ -3,6 +3,7 @@
 #include "ds_2d.h"
 #include "ds_3d.h"
 #include "ds_audio.h"
+#include "hud_overlay.h"
 #include "nitro.h"
 #include "rom_scene_loader.h"
 
@@ -236,9 +237,69 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
                   rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 }
 
+void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
+    if (!rt || !msg) return;
+    strncpy(rt->toast_text, msg, sizeof(rt->toast_text) - 1);
+    rt->toast_text[sizeof(rt->toast_text) - 1] = '\0';
+    rt->toast_timer = 3.0f;
+}
+
+void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int window_h) {
+    if (!rt || window_w <= 0 || window_h <= 0) return;
+
+    hud_begin_gl(window_w, window_h);
+
+    /* Top-left status panel */
+    static const char *kSceneNames[6] = {
+        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM", "WALK MAP", "CONTEST ARENA"
+    };
+    const char *sname = kSceneNames[(int)rt->scene % 6];
+
+    hud_draw_rect(12.0f, 12.0f, 360.0f, (rt->scene == SCENE_HOME_ROOM) ? 104.0f : 44.0f,
+                  0.06f, 0.08f, 0.11f, 0.78f);
+    hud_draw_text(22.0f, 22.0f, 2.0f, sname, 0.35f, 0.88f, 0.76f, 1.0f);
+
+    if (rt->scene == SCENE_HOME_ROOM && rt->gs.selected_dog >= 0) {
+        const GameDog *d = &rt->gs.dogs[rt->gs.selected_dog];
+        char line[96];
+        snprintf(line, sizeof(line), "%s | $%u | %u TP", d->name, rt->gs.cash, rt->gs.trainer_points);
+        hud_draw_text(22.0f, 44.0f, 1.8f, line, 0.95f, 0.96f, 0.98f, 1.0f);
+
+        hud_draw_text(22.0f, 68.0f, 1.4f, "FOOD", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(64.0f, 68.0f, 100.0f, 10.0f, (float)d->hunger / 100.0f, 0.95f, 0.65f, 0.25f);
+        hud_draw_text(180.0f, 68.0f, 1.4f, "CLEAN", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(232.0f, 68.0f, 120.0f, 10.0f, (float)d->cleanliness / 100.0f, 0.35f, 0.78f, 0.98f);
+
+        hud_draw_text(22.0f, 88.0f, 1.4f, "LOVE", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(64.0f, 88.0f, 288.0f, 10.0f, (float)d->affection / 1000.0f, 0.96f, 0.42f, 0.62f);
+    }
+
+    /* Bottom controls bar */
+    hud_draw_rect(0.0f, (float)window_h - 32.0f, (float)window_w, 32.0f, 0.05f, 0.07f, 0.10f, 0.82f);
+    const char *hint = "CLICK/ENTER: CONTINUE  |  Q: LAYOUT";
+    if (rt->scene == SCENE_HOME_ROOM) {
+        hint = "CLICK: PET | Z: FEED | X: WASH | A: TOY | S: TRICK | UP/DN: BREED | L/R: CAM | W: WALK | ENTER: CONTEST | BKSP: SAVE | Q: LAYOUT";
+    }
+    hud_draw_text(14.0f, (float)window_h - 22.0f, 1.5f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
+
+    /* Top-center toast notification */
+    if (rt->toast_timer > 0.0f && rt->toast_text[0] != '\0') {
+        float tw = 420.0f;
+        float tx = ((float)window_w - tw) * 0.5f;
+        hud_draw_rect(tx, 14.0f, tw, 34.0f, 0.10f, 0.28f, 0.24f, 0.92f);
+        hud_draw_text(tx + 14.0f, 24.0f, 1.8f, rt->toast_text, 0.98f, 1.0f, 0.98f, 1.0f);
+    }
+
+    hud_end_gl();
+}
+
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec) {
     rt->anim_time += dt_sec;
+    if (rt->toast_timer > 0.0f) {
+        rt->toast_timer -= dt_sec;
+        if (rt->toast_timer < 0.0f) rt->toast_timer = 0.0f;
+    }
     if (rt->pet_sparkle > 0.0f) {
         rt->pet_sparkle -= dt_sec * 1.5f;
         if (rt->pet_sparkle < 0.0f) rt->pet_sparkle = 0.0f;
@@ -357,6 +418,15 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         }
         if (in->keys_held & PLATFORM_KEY_LEFT)  rt->camera_yaw -= 90.0f * dt_sec;
         if (in->keys_held & PLATFORM_KEY_RIGHT) rt->camera_yaw += 90.0f * dt_sec;
+        if (pressed & PLATFORM_KEY_SELECT) {
+            if (game_save_to_card(&rt->gs)) {
+                scene_runtime_show_toast(rt, "SAVED TO NITRO CARD!");
+                printf("[Save] Saved game state to Nitro CARD.\n");
+            } else {
+                scene_runtime_show_toast(rt, "SAVE FAILED!");
+            }
+            fflush(stdout);
+        }
         if (pressed & PLATFORM_KEY_R) {
             scene_runtime_switch(rt, SCENE_WALK_MAP);
         }

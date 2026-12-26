@@ -40,12 +40,18 @@ bool ap_bridge_connect_live(ApBridgeHandle *h, const char *host, uint16_t port,
     return true;
 }
 
-void ap_bridge_poll(ApBridgeHandle *h) {
+void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *ud), void *ud) {
     if (!h) return;
+    std::string incoming;
+    if (h->client.poll_live_packet(incoming)) {
+        h->client.handle_incoming_packet(incoming);
+    }
     nintendogs::ap::ToastNotification toast;
     while (h->client.pop_toast(toast)) {
-        std::printf("[AP] %s - %s\n", toast.title.c_str(), toast.detail.c_str());
+        std::string combined = toast.title + " - " + toast.detail;
+        std::printf("[AP] %s\n", combined.c_str());
         std::fflush(stdout);
+        if (on_toast) on_toast(combined.c_str(), ud);
     }
 }
 
