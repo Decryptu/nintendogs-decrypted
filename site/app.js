@@ -2,6 +2,12 @@ const state = { disc: 0, agility: 0, obedience: 0, flying_disc: 0, trick_book: 0
 
 const CONTEST_TYPES = ["Disc", "Agility", "Obedience"];
 const CONTEST_CLASSES = ["Beginner", "Open", "Expert", "Master", "Championship"];
+const TRICK_NAMES = ["Call Dog", "Sit", "Shake", "Lie Down", "Roll Over", "Spin", "Jump", "Speak", "Play Dead", "Beg"];
+const TP_MILESTONES = [1000, 2000, 4000, 8000, 14000, 20000];
+const SHOP_MILESTONES = [
+  "First Toy Purchase", "First Accessory Purchase", "First Record Purchase",
+  "Gourmet Food Restock", "First Interior Renovation", "VIP Kennel Member"
+];
 
 function buildYaml() {
   const name = document.getElementById("slotName").value.trim() || "Trainer1";
@@ -40,15 +46,35 @@ function renderTracker() {
 
   const list = document.getElementById("locationList");
   list.innerHTML = "";
+  const addLoc = (label, ok) => {
+    const el = document.createElement("div");
+    el.className = `loc-item ${ok ? "reachable" : "locked"}`;
+    el.textContent = label;
+    list.appendChild(el);
+  };
+
   for (const ctype of CONTEST_TYPES) {
     const key = ctype.toLowerCase();
     for (let i = 0; i < CONTEST_CLASSES.length; ++i) {
       const ok = i === 0 || (state[key] >= i && (ctype !== "Disc" || state.flying_disc >= 1));
-      const el = document.createElement("div");
-      el.className = `loc-item ${ok ? "reachable" : "locked"}`;
-      el.textContent = `${ctype} ${CONTEST_CLASSES[i]} Gold`;
-      list.appendChild(el);
+      addLoc(`${ctype} ${CONTEST_CLASSES[i]} Gold`, ok);
     }
+  }
+  const permits = state.disc + state.agility + state.obedience;
+  const totalProg = permits + state.trick_book;
+  for (let i = 1; i <= 15; ++i) {
+    const ok = i <= 5 || totalProg >= (i <= 10 ? 1 : 2);
+    addLoc(`Walk Present #${i}`, ok);
+  }
+  for (let i = 0; i < TRICK_NAMES.length; ++i) {
+    addLoc(`Master Trick: ${TRICK_NAMES[i]}`, i < 5 || state.trick_book >= 1);
+  }
+  for (const tp of TP_MILESTONES) {
+    const ok = tp <= 2000 || (tp <= 4000 && permits >= 2) || (tp <= 8000 && permits >= 4) || (tp <= 14000 && permits >= 6) || permits >= 9;
+    addLoc(`Trainer Points: ${tp}`, ok);
+  }
+  for (const shop of SHOP_MILESTONES) {
+    addLoc(shop, true);
   }
 }
 

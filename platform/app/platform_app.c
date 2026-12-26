@@ -321,11 +321,68 @@ void platform_app_present(PlatformApp *app) {
 #endif
 }
 
+#ifdef _WIN32
+/* Dynamic XInput loader (zero extra link dependencies; works with Xbox & Steam Deck controllers). */
+typedef struct HostXInputGamepad {
+    WORD wButtons;
+    BYTE bLeftTrigger;
+    BYTE bRightTrigger;
+    SHORT sThumbLX;
+    SHORT sThumbLY;
+    SHORT sThumbRX;
+    SHORT sThumbRY;
+} HostXInputGamepad;
+
+typedef struct HostXInputState {
+    DWORD dwPacketNumber;
+    HostXInputGamepad Gamepad;
+} HostXInputState;
+
+typedef DWORD (WINAPI *FnXInputGetState)(DWORD dwUserIndex, HostXInputState *pState);
+static FnXInputGetState g_xinput_get_state = NULL;
+static bool g_xinput_probed = false;
+
+static uint16_t poll_xinput_keys(void) {
+    if (!g_xinput_probed) {
+        g_xinput_probed = true;
+        HMODULE mod = LoadLibraryA("xinput1_4.dll");
+        if (!mod) mod = LoadLibraryA("xinput9_1_0.dll");
+        if (mod) {
+            g_xinput_get_state = (FnXInputGetState)(void *)GetProcAddress(mod, "XInputGetState");
+        }
+    }
+    if (!g_xinput_get_state) return 0u;
+    HostXInputState st;
+    if (g_xinput_get_state(0, &st) != 0) return 0u;
+
+    uint16_t mask = 0u;
+    WORD b = st.Gamepad.wButtons;
+    if (b & 0x1000) mask |= PLATFORM_KEY_A;
+    if (b & 0x2000) mask |= PLATFORM_KEY_B;
+    if (b & 0x4000) mask |= PLATFORM_KEY_X;
+    if (b & 0x8000) mask |= PLATFORM_KEY_Y;
+    if (b & 0x0100) mask |= PLATFORM_KEY_L;
+    if (b & 0x0200) mask |= PLATFORM_KEY_R;
+    if (b & 0x0010) mask |= PLATFORM_KEY_START;
+    if (b & 0x0020) mask |= PLATFORM_KEY_SELECT;
+    if ((b & 0x0001) || st.Gamepad.sThumbLY >  14000) mask |= PLATFORM_KEY_UP;
+    if ((b & 0x0002) || st.Gamepad.sThumbLY < -14000) mask |= PLATFORM_KEY_DOWN;
+    if ((b & 0x0004) || st.Gamepad.sThumbLX < -14000) mask |= PLATFORM_KEY_LEFT;
+    if ((b & 0x0008) || st.Gamepad.sThumbLX >  14000) mask |= PLATFORM_KEY_RIGHT;
+    return mask;
+}
+#endif
+
 void platform_app_get_input(const PlatformApp *app, PlatformInputState *out) {
     if (!app || !out) {
         return;
     }
     *out = app->input;
+#ifdef _WIN32
+    if (!app->cfg.headless) {
+        out->keys_held |= poll_xinput_keys();
+    }
+#endif
 }
 
 void platform_app_set_input(PlatformApp *app, const PlatformInputState *in) {

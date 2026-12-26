@@ -530,7 +530,18 @@ static uint16_t read_tex_pltt(const uint8_t *pltt_base, size_t pltt_max, uint32_
     return rd_u16(pltt_base + a);
 }
 
+static uint32_t blend_rgb555(uint16_t c0, uint16_t c1, int w0, int w1, int div) {
+    int r0 = c0 & 0x1F, g0 = (c0 >> 5) & 0x1F, b0 = (c0 >> 10) & 0x1F;
+    int r1 = c1 & 0x1F, g1 = (c1 >> 5) & 0x1F, b1 = (c1 >> 10) & 0x1F;
+    uint16_t r = (uint16_t)((r0 * w0 + r1 * w1) / div);
+    uint16_t g = (uint16_t)((g0 * w0 + g1 * w1) / div);
+    uint16_t b = (uint16_t)((b0 * w0 + b1 * w1) / div);
+    return ds2d_rgb555_to_rgba8888((uint16_t)(r | (g << 5) | (b << 10)), 255u);
+}
+
 static bool decode_tex0_image(const uint8_t *tex_base, size_t tex_max,
+                              const uint8_t *tex4x4_base, size_t tex4x4_max,
+                              const uint8_t *pltt_idx_base, size_t pltt_idx_max,
                               const uint8_t *pltt_base, size_t pltt_max,
                               uint32_t tex_off, uint32_t pltt_off,
                               int fmt, int w, int h, bool pltt0_trans,
@@ -571,6 +582,57 @@ static bool decode_tex0_image(const uint8_t *tex_base, size_t tex_max,
             out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, ci), a);
         }
         return true;
+    case 5: { /* COMP4x4 (DS hardware 4x4 block compression with 4 interpolation modes) */
+        const uint8_t *src = tex4x4_base ? tex4x4_base : tex_base;
+        size_t src_max = tex4x4_base ? tex4x4_max : tex_max;
+        int bx_cnt = w / 4;
+        int by_cnt = h / 4;
+        for (int by = 0; by < by_cnt; ++by) {
+            for (int bx = 0; bx < bx_cnt; ++bx) {
+                uint32_t blk = (uint32_t)(by * bx_cnt + bx);
+                uint32_t bo = tex_off + blk * 4u;
+                if (bo + 4u > src_max) continue;
+                uint32_t bits = rd_u32(src + bo);
+
+                uint16_t pidx_word = 0;
+                uint32_t pio = (tex_off / 2u) + blk * 2u;
+                if (pltt_idx_base && pio + 2u <= pltt_idx_max) {
+                    pidx_word = rd_u16(pltt_idx_base + pio);
+                }
+                uint32_t base_p = pltt_off + (uint32_t)(pidx_word & 0x3FFFu) * 4u;
+                int mode = (pidx_word >> 14) & 3;
+                uint16_t c0 = read_tex_pltt(pltt_base, pltt_max, base_p, 0);
+                uint16_t c1 = read_tex_pltt(pltt_base, pltt_max, base_p, 1);
+                uint16_t c2 = read_tex_pltt(pltt_base, pltt_max, base_p, 2);
+                uint16_t c3 = read_tex_pltt(pltt_base, pltt_max, base_p, 3);
+
+                uint32_t pal[4];
+                pal[0] = ds2d_rgb555_to_rgba8888(c0, 255u);
+                pal[1] = ds2d_rgb555_to_rgba8888(c1, 255u);
+                if (mode == 0) {
+                    pal[2] = ds2d_rgb555_to_rgba8888(c2, 255u);
+                    pal[3] = 0u; /* Transparent */
+                } else if (mode == 1) {
+                    pal[2] = blend_rgb555(c0, c1, 1, 1, 2);
+                    pal[3] = 0u; /* Transparent */
+                } else if (mode == 2) {
+                    pal[2] = ds2d_rgb555_to_rgba8888(c2, 255u);
+                    pal[3] = ds2d_rgb555_to_rgba8888(c3, 255u);
+                } else {
+                    pal[2] = blend_rgb555(c0, c1, 5, 3, 8);
+                    pal[3] = blend_rgb555(c0, c1, 3, 5, 8);
+                }
+
+                for (int py = 0; py < 4; ++py) {
+                    for (int px = 0; px < 4; ++px) {
+                        uint32_t ci = (bits >> ((py * 4 + px) * 2)) & 3u;
+                        out_rgba[(by * 4 + py) * w + (bx * 4 + px)] = pal[ci];
+                    }
+                }
+            }
+        }
+        return true;
+    }
     case 6: /* A5I3 */
         for (int i = 0; i < count; ++i) {
             if (tex_off + (uint32_t)i >= tex_max) break;
@@ -589,20 +651,18 @@ static bool decode_tex0_image(const uint8_t *tex_base, size_t tex_max,
         }
         return true;
     default:
-        /* Fallback warm fill for compressed 4x4 if index table is omitted */
-        for (int i = 0; i < count; ++i) {
-            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, (uint32_t)(i & 3)), 255u);
-        }
-        return true;
+        return false;
     }
 }
 
 static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *out) {
     if (!tex0 || tex0_size < 64u) return;
-    uint16_t tex_dict_off  = rd_u16(tex0 + 14u);
-    uint32_t tex_data_off  = rd_u32(tex0 + 20u);
-    uint16_t pltt_dict_off = rd_u16(tex0 + 52u);
-    uint32_t pltt_data_off = rd_u32(tex0 + 56u);
+    uint16_t tex_dict_off   = rd_u16(tex0 + 14u);
+    uint32_t tex_data_off   = rd_u32(tex0 + 20u);
+    uint32_t tex4x4_off     = rd_u32(tex0 + 36u);
+    uint32_t pltt_idx_off   = rd_u32(tex0 + 40u);
+    uint16_t pltt_dict_off  = rd_u16(tex0 + 52u);
+    uint32_t pltt_data_off  = rd_u32(tex0 + 56u);
 
     if (tex_dict_off >= tex0_size || tex_data_off >= tex0_size ||
         pltt_dict_off >= tex0_size || pltt_data_off >= tex0_size) {
@@ -621,6 +681,10 @@ static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *
 
     const uint8_t *tex_base = tex0 + tex_data_off;
     size_t tex_max = tex0_size - tex_data_off;
+    const uint8_t *tex4x4_base = (tex4x4_off < tex0_size) ? (tex0 + tex4x4_off) : NULL;
+    size_t tex4x4_max = (tex4x4_off < tex0_size) ? (tex0_size - tex4x4_off) : 0u;
+    const uint8_t *pltt_idx_base = (pltt_idx_off < tex0_size) ? (tex0 + pltt_idx_off) : NULL;
+    size_t pltt_idx_max = (pltt_idx_off < tex0_size) ? (tex0_size - pltt_idx_off) : 0u;
     const uint8_t *pltt_base = tex0 + pltt_data_off;
     size_t pltt_max = tex0_size - pltt_data_off;
 
@@ -663,7 +727,8 @@ static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *
         if (!nt->rgba) continue;
         nt->width = w;
         nt->height = h;
-        decode_tex0_image(tex_base, tex_max, pltt_base, pltt_max,
+        decode_tex0_image(tex_base, tex_max, tex4x4_base, tex4x4_max,
+                          pltt_idx_base, pltt_idx_max, pltt_base, pltt_max,
                           t_off, p_off, fmt, w, h, pltt0_trans, nt->rgba);
     }
 }

@@ -38,6 +38,8 @@ typedef struct SceneRuntime {
     int next_trick_idx;
     bool dog_model_loaded;
     NsbmdModel dog_model;
+    bool companion_loaded[GAME_MAX_HOME_DOGS];
+    NsbmdModel companion_models[GAME_MAX_HOME_DOGS];
     bool room_model_loaded;
     NsbmdModel room_model;
     bool hop_anim_loaded;

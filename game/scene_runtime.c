@@ -287,6 +287,10 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
 void scene_runtime_shutdown(SceneRuntime *rt) {
     if (!rt) return;
     if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
+    for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
+        if (rt->companion_loaded[i]) nsbmd_free(&rt->companion_models[i]);
+        rt->companion_loaded[i] = false;
+    }
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
     if (rt->toy_model_loaded) nsbmd_free(&rt->toy_model);
     if (rt->disc_model_loaded) nsbmd_free(&rt->disc_model);
@@ -332,14 +336,15 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
                            aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
-    /* Render companion puppies in the Home Room when player has adopted 2 or 3 dogs */
+    /* Render companion puppies in the Home Room with their own distinct 3D breed models */
     if (rt->scene == SCENE_HOME_ROOM) {
         int extra_slot = 0;
         for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
             if (!rt->gs.dogs[i].active || i == rt->gs.selected_dog) continue;
+            NsbmdModel *cm = rt->companion_loaded[i] ? &rt->companion_models[i] : &rt->dog_model;
             float side_yaw = yaw + ((extra_slot == 0) ? -35.0f : 35.0f);
             float side_zoom = (extra_slot == 0) ? 3.5f : 3.9f;
-            nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
+            nsbmd_draw_gl_animated(cm, r->x, gl_y, r->w, r->h,
                                    aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
                                    rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
             extra_slot++;
@@ -726,6 +731,9 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 int slot = game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, kPuppyNames[active_cnt]);
                 if (slot >= 0) {
                     rt->gs.selected_dog = slot;
+                    if (rt->companion_loaded[slot]) nsbmd_free(&rt->companion_models[slot]);
+                    rt->companion_loaded[slot] = rom_load_nsbmd_model(
+                        breed_catalog_arc_path((uint8_t)rt->current_breed_idx), &rt->companion_models[slot]);
                     play_retail_sfx(rt, 3, 880.0f);
                     char msg[64];
                     snprintf(msg, sizeof(msg), "ADOPTED %s! (%d/3 DOGS)", kPuppyNames[active_cnt], active_cnt + 1);
