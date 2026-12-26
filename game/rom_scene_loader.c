@@ -179,6 +179,33 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
     return (bg_pltt_idx >= 0) && have_char && (scr_count > 0);
 }
 
+bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model) {
+    if (!nitrofs_path || !out_model) return false;
+    size_t sz = 0;
+    uint8_t *buf = read_nitrofs_file_alloc(nitrofs_path, &sz);
+    if (!buf) return false;
+
+    bool ok = false;
+    if (sz >= 16u && memcmp(buf, "BMD0", 4) == 0) {
+        ok = nsbmd_load_from_memory(buf, sz, out_model);
+    } else if (sz >= 16u && memcmp(buf, "NARC", 4) == 0) {
+        NarcArchive narc;
+        if (narc_open(&narc, buf, sz)) {
+            for (uint32_t i = 0; i < narc.file_count; ++i) {
+                NarcFileView fv;
+                if (!narc_get_file_by_id(&narc, i, &fv) || !fv.data || fv.size < 16u) continue;
+                if (memcmp(fv.data, "BMD0", 4) == 0) {
+                    ok = nsbmd_load_from_memory(fv.data, fv.size, out_model);
+                    if (ok) break;
+                }
+            }
+        }
+    }
+
+    free(buf);
+    return ok;
+}
+
 RomSceneSummary rom_load_title_scene(void) {
     RomSceneSummary sum;
     memset(&sum, 0, sizeof(sum));

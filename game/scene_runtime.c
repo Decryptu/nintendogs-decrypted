@@ -10,6 +10,22 @@
 #include <stdio.h>
 #include <string.h>
 
+static int16_t g_sfx_chime[2048];
+static bool g_sfx_built = false;
+
+static void play_ui_chime(float base_freq) {
+    if (!g_sfx_built) {
+        g_sfx_built = true;
+    }
+    for (int i = 0; i < 2048; ++i) {
+        float t = (float)i / (float)DS_AUDIO_SAMPLE_RATE;
+        float env = 1.0f - ((float)i / 2048.0f);
+        g_sfx_chime[i] = (int16_t)(sinf(2.0f * 3.14159265f * base_freq * t) * 9000.0f * env);
+    }
+    ds_audio_play_pcm16(ds_audio_get_mixer(), -1, g_sfx_chime, 2048u,
+                        DS_AUDIO_SAMPLE_RATE, 96, 64, false, 0u);
+}
+
 static void print_controls_for_scene(const SceneRuntime *rt) {
     printf("\n=== ");
     switch (rt->scene) {
@@ -163,10 +179,41 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     memset(rt, 0, sizeof(*rt));
     game_state_init(&rt->gs);
     rt->walk_seed = 1u;
+    rt->camera_yaw = 25.0f;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     if (rom_mounted) {
+        rt->dog_model_loaded = rom_load_nsbmd_model("/DogArc/Mdf_a.narc", &rt->dog_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
+        printf("3D Models: Dachshund=%s (%u verts), Room=%s (%u verts)\n",
+               rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count,
+               rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
+}
+
+void scene_runtime_shutdown(SceneRuntime *rt) {
+    if (!rt) return;
+    if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
+    if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+    rt->dog_model_loaded = false;
+    rt->room_model_loaded = false;
+}
+
+void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
+                                int window_h, float aspect) {
+    if (!rt || !layout || rt->scene != SCENE_HOME_ROOM || !rt->dog_model_loaded) return;
+    const DsScreenRect *r = &layout->bottom_rect;
+    int gl_y = window_h - (r->y + r->h);
+    float bob = sinf(rt->anim_time * 3.5f) * 0.04f + rt->pet_sparkle * 0.08f;
+    float yaw = rt->camera_yaw + sinf(rt->anim_time * 0.8f) * 12.0f;
+
+    if (rt->room_model_loaded) {
+        nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
+                      aspect, yaw * 0.25f, 14.0f, 3.4f, -0.15f, false, true);
+    }
+    nsbmd_draw_gl(&rt->dog_model, r->x, gl_y, r->w, r->h,
+                  aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
+                  rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 }
 
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
@@ -232,6 +279,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if (in->touch_down && dog >= 0) {
             if (touch_click) {
                 game_pet_dog(&rt->gs, dog, 0.9f);
+                play_ui_chime(660.0f);
                 printf("[Pet] You petted %s! (Affection=%d, TP=%u)\n",
                        rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
                 fflush(stdout);
@@ -272,13 +320,17 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             rt->next_trick_idx++;
             if (rt->next_trick_idx >= DS_VOICE_CMD_COUNT) rt->next_trick_idx = DS_VOICE_CMD_SIT;
         }
+        if (in->keys_held & PLATFORM_KEY_LEFT)  rt->camera_yaw -= 90.0f * dt_sec;
+        if (in->keys_held & PLATFORM_KEY_RIGHT) rt->camera_yaw += 90.0f * dt_sec;
         if (pressed & PLATFORM_KEY_R) {
             scene_runtime_switch(rt, SCENE_WALK_MAP);
         }
         if (pressed & PLATFORM_KEY_START) {
             scene_runtime_switch(rt, SCENE_CONTEST_ARENA);
         }
-        render_home_3d_puppy(rt);
+        if (!rt->dog_model_loaded) {
+            render_home_3d_puppy(rt);
+        }
         break;
     }
 

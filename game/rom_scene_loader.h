@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "nsbmd.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +22,9 @@ typedef struct RomSceneSummary {
 /* Load a Nitro 2D NARC (containing NCLR + NCGR + NSCR, optionally LZ77-compressed)
  * directly into DS 2D Engine A (engine_id=0) or Engine B (engine_id=1) on BG1. */
 bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_t *out_color_count);
+
+/* Load a Nitro 3D NSBMD directly from NitroFS (either a standalone .nsbmd or a BMD0 inside a .narc). */
+bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model);
 
 /* Load the retail Nintendogs Title Screen 2D assets and verify /Audio/sound_data.sdat. */
 RomSceneSummary rom_load_title_scene(void);

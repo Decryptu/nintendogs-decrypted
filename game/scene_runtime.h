@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "gameplay.h"
+#include "nsbmd.h"
 #include "pc_options.h"
 #include "platform_app.h"
 
@@ -28,15 +29,23 @@ typedef struct SceneRuntime {
     bool prev_touch;
     float anim_time;
     float pet_sparkle;
+    float camera_yaw;
     uint32_t walk_seed;
     int selected_contest;
     int next_trick_idx;
+    bool dog_model_loaded;
+    NsbmdModel dog_model;
+    bool room_model_loaded;
+    NsbmdModel room_model;
 } SceneRuntime;
 
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);
+void scene_runtime_shutdown(SceneRuntime *rt);
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene);
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec);
+void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
+                                int window_h, float aspect);
 
 #ifdef __cplusplus
 }

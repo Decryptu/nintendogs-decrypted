@@ -1,6 +1,7 @@
 add_library(nintendogs_gfx STATIC
     ds_2d.c
     ds_3d.c
+    nsbmd.c
     compositor.c
 )
 

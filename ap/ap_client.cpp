@@ -223,6 +223,26 @@ std::string ApClient::request_hint(const std::string &item_or_location) {
     return send_chat("!hint " + item_or_location);
 }
 
+std::string ApClient::build_connect_packet() const {
+    return "[{\"cmd\":\"Connect\",\"game\":\"Nintendogs\",\"name\":\"" + cfg_.slot_name +
+           "\",\"password\":\"" + cfg_.password +
+           "\",\"uuid\":\"nintendogs-decrypted-native\",\"version\":{\"major\":0,\"minor\":5,\"build\":0,\"class\":\"Version\"},\"items_handling\":7,\"tags\":[\"AP\"]}]";
+}
+
+std::string ApClient::build_location_checks_packet(const std::vector<uint32_t> &ap_loc_ids) const {
+    std::string out = "[{\"cmd\":\"LocationChecks\",\"locations\":[";
+    for (size_t i = 0; i < ap_loc_ids.size(); ++i) {
+        if (i > 0) out += ",";
+        out += std::to_string(ap_loc_ids[i]);
+    }
+    out += "]}]";
+    return out;
+}
+
+std::string ApClient::build_say_packet(const std::string &text) const {
+    return "[{\"cmd\":\"Say\",\"text\":\"" + text + "\"}]";
+}
+
 bool ApClient::can_enter_contest(GameContestType type, GameContestClass cls) const {
     if (cls == GAME_CLASS_BEGINNER) return true;
     int required = static_cast<int>(cls);

@@ -29,6 +29,11 @@ struct PlatformApp {
     HGLRC hglrc;
     int client_w;
     int client_h;
+
+    HWAVEOUT wave_out;
+    WAVEHDR wave_hdr[2];
+    int16_t wave_buf[2][1024 * 2];
+    bool wave_open;
 #endif
 };
 
@@ -275,6 +280,14 @@ bool platform_app_poll(PlatformApp *app) {
             DispatchMessageA(&msg);
         }
     }
+    if (app->wave_open && app->audio_running && app->audio_cb) {
+        for (int i = 0; i < 2; ++i) {
+            if (app->wave_hdr[i].dwFlags & WHDR_DONE) {
+                app->audio_cb(app->wave_buf[i], 1024u, app->audio_userdata);
+                waveOutWrite(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
 #endif
     return !app->should_quit;
 }
@@ -312,6 +325,32 @@ bool platform_app_audio_start(PlatformApp *app, uint32_t sample_rate, PlatformAu
     app->audio_cb = cb;
     app->audio_userdata = userdata;
     app->audio_running = true;
+
+#ifdef _WIN32
+    if (!app->cfg.headless && !app->wave_open) {
+        WAVEFORMATEX wf;
+        memset(&wf, 0, sizeof(wf));
+        wf.wFormatTag = WAVE_FORMAT_PCM;
+        wf.nChannels = 2;
+        wf.nSamplesPerSec = sample_rate;
+        wf.wBitsPerSample = 16;
+        wf.nBlockAlign = (WORD)(wf.nChannels * (wf.wBitsPerSample / 8));
+        wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+
+        if (waveOutOpen(&app->wave_out, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+            app->wave_open = true;
+            for (int i = 0; i < 2; ++i) {
+                memset(&app->wave_hdr[i], 0, sizeof(WAVEHDR));
+                memset(app->wave_buf[i], 0, sizeof(app->wave_buf[i]));
+                app->wave_hdr[i].lpData = (LPSTR)app->wave_buf[i];
+                app->wave_hdr[i].dwBufferLength = (DWORD)sizeof(app->wave_buf[i]);
+                waveOutPrepareHeader(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
+                app->audio_cb(app->wave_buf[i], 1024u, app->audio_userdata);
+                waveOutWrite(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
+#endif
     return true;
 }
 
@@ -319,6 +358,16 @@ void platform_app_audio_stop(PlatformApp *app) {
     if (!app) {
         return;
     }
+#ifdef _WIN32
+    if (app->wave_open) {
+        waveOutReset(app->wave_out);
+        for (int i = 0; i < 2; ++i) {
+            waveOutUnprepareHeader(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
+        }
+        waveOutClose(app->wave_out);
+        app->wave_open = false;
+    }
+#endif
     app->audio_running = false;
     app->audio_cb = NULL;
     app->audio_userdata = NULL;

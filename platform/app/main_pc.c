@@ -1,6 +1,7 @@
 #include "compositor.h"
 #include "ds_2d.h"
 #include "ds_3d.h"
+#include "ds_audio.h"
 #include "editions.h"
 #include "game_boot.h"
 #include "nds_rom.h"
@@ -28,6 +29,10 @@ typedef struct HostLoopCtx {
     int height;
     bool headless;
 } HostLoopCtx;
+
+static void host_audio_callback(int16_t *stereo_frames, size_t frame_count, void *userdata) {
+    ds_audio_mix((DsAudioMixer *)userdata, stereo_frames, frame_count);
+}
 
 static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     (void)stats;
@@ -57,6 +62,10 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
                                  ctx->width, ctx->height,
                                  eng_sub->framebuffer, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT,
                                  eng_main->framebuffer, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
+        DsCompositorLayout lay;
+        ds_compositor_compute_layout(&ctx->pc_cfg.compositor, ctx->width, ctx->height, &lay);
+        float asp = pc_options_get_aspect(&ctx->pc_cfg, ctx->width, ctx->height);
+        scene_runtime_render_gl_3d(&ctx->runtime, &lay, ctx->height, asp);
         platform_app_present(ctx->app);
         platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
     }
@@ -156,6 +165,7 @@ int main(int argc, char **argv) {
     }
 
     NITRO_HostBindPlatformApp(app);
+    platform_app_audio_start(app, DS_AUDIO_SAMPLE_RATE, host_audio_callback, ds_audio_get_mixer());
     if (rom) {
         FS_HostMountRom(rom);
         RomSceneSummary rs = rom_load_title_scene();
@@ -185,6 +195,8 @@ int main(int argc, char **argv) {
     printf("NitroMain exited cleanly after %u frames (%u VBlanks, phase=%d).\n",
            st->frame_count, st->vblank_irq_count, (int)st->phase);
 
+    scene_runtime_shutdown(&ctx.runtime);
+    platform_app_audio_stop(app);
     FS_HostMountRom(NULL);
     NITRO_HostBindPlatformApp(NULL);
     if (rom) nds_rom_close(rom);

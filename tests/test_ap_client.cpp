@@ -44,13 +44,16 @@ int main() {
     nintendogs::ap::ToastNotification toast;
     CHECK(ap.pop_toast(toast));
 
-    /* Verify online connection flow */
+    /* Verify online connection flow & JSON packet builders */
     nintendogs::ap::ConnectionConfig cfg;
     cfg.host = "archipelago.gg";
     cfg.port = 38281;
     cfg.slot_name = "DachshundPlayer";
     CHECK(ap.connect(cfg));
     CHECK(ap.state() == nintendogs::ap::ConnectionState::Connected);
+    CHECK(ap.build_connect_packet().find("\"game\":\"Nintendogs\"") != std::string::npos);
+    CHECK(ap.build_location_checks_packet({5401000u}).find("5401000") != std::string::npos);
+    CHECK(ap.build_say_packet("!hint Flying Disc").find("!hint Flying Disc") != std::string::npos);
 
     ap.disconnect();
     std::printf("test_ap_client: all checks passed\n");
