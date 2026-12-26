@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "nsbca.h"
 #include "nsbmd.h"
 
 #ifdef __cplusplus
@@ -25,6 +26,9 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
 
 /* Load a Nitro 3D NSBMD directly from NitroFS (either a standalone .nsbmd or a BMD0 inside a .narc). */
 bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model);
+
+/* Load a Nitro NSBCA animation from a NARC subfile (e.g. /Dog/Anm/Keep.narc subfile 4 = 'hop_h'). */
+bool rom_load_nsbca_from_narc(const char *narc_path, uint32_t subfile_idx, NsbcaAnim *out_anim);
 
 /* Extract and decode a real SWAV audio sample from /Audio/sound_data.sdat (caller frees *out_pcm). */
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,

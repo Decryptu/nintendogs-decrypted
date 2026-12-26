@@ -206,6 +206,22 @@ bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model) {
     return ok;
 }
 
+bool rom_load_nsbca_from_narc(const char *narc_path, uint32_t subfile_idx, NsbcaAnim *out_anim) {
+    if (!narc_path || !out_anim) return false;
+    size_t sz = 0;
+    uint8_t *buf = read_nitrofs_file_alloc(narc_path, &sz);
+    if (!buf) return false;
+
+    bool ok = false;
+    NarcArchive narc;
+    NarcFileView fv;
+    if (narc_open(&narc, buf, sz) && narc_get_file_by_id(&narc, subfile_idx, &fv) && fv.data) {
+        ok = nsbca_load_from_memory(fv.data, fv.size, out_anim);
+    }
+    free(buf);
+    return ok;
+}
+
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
                         int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate) {
     size_t sdat_sz = 0;

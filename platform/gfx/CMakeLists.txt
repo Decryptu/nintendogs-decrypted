@@ -2,6 +2,7 @@ add_library(nintendogs_gfx STATIC
     ds_2d.c
     ds_3d.c
     nsbmd.c
+    nsbca.c
     compositor.c
     hud_overlay.c
 )

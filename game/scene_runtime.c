@@ -172,19 +172,27 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
     case SCENE_KENNEL_ADOPT:
         rom_load_2d_narc_to_engine("/2D/kennel_portal.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/kennel_choice.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Kennel_1.nsbmd", &rt->room_model);
         break;
     case SCENE_HOME_ROOM:
         rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/cns_home.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
         GX_SetVisiblePlane(GX_GetVisiblePlane() | GX_PLANEMASK_BG0);
         break;
     case SCENE_WALK_MAP:
         rom_load_2d_narc_to_engine("/2D/map.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/map_00.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Park1.nsbmd", &rt->room_model);
         break;
     case SCENE_CONTEST_ARENA:
         rom_load_2d_narc_to_engine("/2D/cns_compe_select.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/cns_dog_info_compe.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/GP_Arena1.nsbmd", &rt->room_model);
         break;
     }
 
@@ -200,11 +208,15 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     if (rom_mounted) {
         rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[0], &rt->dog_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
+        rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
         bool sfx_ok = rom_load_sdat_swav(0, 0, &rt->rom_sfx_pcm, &rt->rom_sfx_samples, &rt->rom_sfx_rate);
         printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex)\n",
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
                rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count);
-        printf("Retail SFX: SWAR[0][0]=%s (%u samples @ %u Hz)\n",
+        printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0][0]=%s (%u samples @ %u Hz)\n",
+               rt->hop_anim_loaded ? rt->hop_anim.name : "none",
+               rt->hop_anim_loaded ? "OK" : "N/A",
+               rt->hop_anim.num_frames, rt->hop_anim.num_nodes,
                sfx_ok ? "OK" : "Fallback", rt->rom_sfx_samples, rt->rom_sfx_rate);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
@@ -214,18 +226,27 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (!rt) return;
     if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+    if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
     free(rt->rom_sfx_pcm);
     rt->rom_sfx_pcm = NULL;
     rt->dog_model_loaded = false;
     rt->room_model_loaded = false;
+    rt->hop_anim_loaded = false;
 }
 
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
                                 int window_h, float aspect) {
-    if (!rt || !layout || rt->scene != SCENE_HOME_ROOM || !rt->dog_model_loaded) return;
+    bool is_3d_scene = (rt->scene == SCENE_HOME_ROOM || rt->scene == SCENE_KENNEL_ADOPT ||
+                        rt->scene == SCENE_WALK_MAP || rt->scene == SCENE_CONTEST_ARENA);
+    if (!rt || !layout || !is_3d_scene || !rt->dog_model_loaded) return;
     const DsScreenRect *r = &layout->bottom_rect;
     int gl_y = window_h - (r->y + r->h);
-    float bob = sinf(rt->anim_time * 3.5f) * 0.04f + rt->pet_sparkle * 0.08f;
+
+    float anim_y = 0.0f, anim_z = 0.0f;
+    if (rt->hop_anim_loaded) {
+        nsbca_sample_root(&rt->hop_anim, rt->anim_time * 30.0f, &anim_y, &anim_z);
+    }
+    float bob = anim_y + rt->pet_sparkle * 0.08f;
     float yaw = rt->camera_yaw + sinf(rt->anim_time * 0.8f) * 12.0f;
 
     if (rt->room_model_loaded) {

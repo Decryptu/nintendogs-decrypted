@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "gameplay.h"
+#include "nsbca.h"
 #include "nsbmd.h"
 #include "pc_options.h"
 #include "platform_app.h"
@@ -37,6 +38,8 @@ typedef struct SceneRuntime {
     NsbmdModel dog_model;
     bool room_model_loaded;
     NsbmdModel room_model;
+    bool hop_anim_loaded;
+    NsbcaAnim hop_anim;
     int current_breed_idx;
 
     int16_t *rom_sfx_pcm;
