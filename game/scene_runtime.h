@@ -40,6 +40,9 @@ typedef struct SceneRuntime {
     NsbmdModel room_model;
     bool hop_anim_loaded;
     NsbcaAnim hop_anim;
+    bool toy_model_loaded;
+    NsbmdModel toy_model;
+    float toy_throw_timer;
     int current_breed_idx;
 
     int16_t *rom_sfx_pcm;

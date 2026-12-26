@@ -202,17 +202,23 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     memset(rt, 0, sizeof(*rt));
     game_state_init(&rt->gs);
+    if (game_load_from_card(&rt->gs)) {
+        printf("[Save] Loaded existing Nitro CARD save (Cash=$%u, TP=%u).\n",
+               rt->gs.cash, rt->gs.trainer_points);
+    }
     rt->walk_seed = 1u;
     rt->camera_yaw = 25.0f;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     if (rom_mounted) {
         rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[0], &rt->dog_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
+        rt->toy_model_loaded = rom_load_nsbmd_model("/Item/BallA.narc", &rt->toy_model);
         rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
         bool sfx_ok = rom_load_sdat_swav(0, 0, &rt->rom_sfx_pcm, &rt->rom_sfx_samples, &rt->rom_sfx_rate);
-        printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex)\n",
+        printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex), Toy=%s (%u verts)\n",
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
-               rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count);
+               rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count,
+               rt->toy_model_loaded ? "OK" : "N/A", rt->toy_model.vertex_count);
         printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0][0]=%s (%u samples @ %u Hz)\n",
                rt->hop_anim_loaded ? rt->hop_anim.name : "none",
                rt->hop_anim_loaded ? "OK" : "N/A",
@@ -226,11 +232,13 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (!rt) return;
     if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+    if (rt->toy_model_loaded) nsbmd_free(&rt->toy_model);
     if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
     free(rt->rom_sfx_pcm);
     rt->rom_sfx_pcm = NULL;
     rt->dog_model_loaded = false;
     rt->room_model_loaded = false;
+    rt->toy_model_loaded = false;
     rt->hop_anim_loaded = false;
 }
 
@@ -256,6 +264,14 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     nsbmd_draw_gl(&rt->dog_model, r->x, gl_y, r->w, r->h,
                   aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
                   rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+
+    if (rt->toy_model_loaded && rt->toy_throw_timer > 0.0f) {
+        float phase = (2.5f - rt->toy_throw_timer) / 2.5f;
+        float arc_y = fabsf(sinf(phase * 3.14159265f * 3.0f)) * 0.55f * (1.0f - phase * 0.5f);
+        float spin = phase * 720.0f;
+        nsbmd_draw_gl(&rt->toy_model, r->x, gl_y, r->w, r->h,
+                      aspect, spin, 20.0f, 3.8f, -0.35f + arc_y, false, false);
+    }
 }
 
 void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
@@ -320,6 +336,10 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     if (rt->toast_timer > 0.0f) {
         rt->toast_timer -= dt_sec;
         if (rt->toast_timer < 0.0f) rt->toast_timer = 0.0f;
+    }
+    if (rt->toy_throw_timer > 0.0f) {
+        rt->toy_throw_timer -= dt_sec;
+        if (rt->toy_throw_timer < 0.0f) rt->toy_throw_timer = 0.0f;
     }
     if (rt->pet_sparkle > 0.0f) {
         rt->pet_sparkle -= dt_sec * 1.5f;
@@ -421,6 +441,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if ((pressed & PLATFORM_KEY_X) && dog >= 0) {
             game_play_toy(&rt->gs, dog, 10);
             rt->pet_sparkle = 1.0f;
+            rt->toy_throw_timer = 2.5f;
+            scene_runtime_show_toast(rt, "THREW TENNIS BALL!");
             printf("[Toy] Played Tennis Ball with %s! (Affection=%d, TP=%u)\n",
                    rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
             fflush(stdout);

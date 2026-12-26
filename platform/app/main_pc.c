@@ -117,6 +117,9 @@ int main(int argc, char **argv) {
 #ifdef NINTENDOGS_AP
     bool ap_solo = false;
     uint64_t ap_solo_seed = 424242ULL;
+    const char *ap_host_port = NULL;
+    const char *ap_slot = NULL;
+    const char *ap_pass = NULL;
 #endif
 
     PcEnhancementConfig pc_cfg;
@@ -142,6 +145,12 @@ int main(int argc, char **argv) {
             ap_solo = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 ap_solo_seed = strtoull(argv[++i], NULL, 10);
+            }
+        } else if (strcmp(argv[i], "--ap-connect") == 0 && i + 2 < argc) {
+            ap_host_port = argv[++i];
+            ap_slot = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                ap_pass = argv[++i];
             }
 #endif
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -213,6 +222,24 @@ int main(int argc, char **argv) {
     if (ap_solo) {
         ctx.ap = ap_bridge_create(&ctx.runtime.gs);
         if (ctx.ap) ap_bridge_start_solo(ctx.ap, ap_solo_seed);
+    } else if (ap_host_port && ap_slot) {
+        char host_buf[256];
+        uint16_t port = 38281;
+        const char *colon = strchr(ap_host_port, ':');
+        if (colon) {
+            size_t hlen = (size_t)(colon - ap_host_port);
+            if (hlen >= sizeof(host_buf)) hlen = sizeof(host_buf) - 1;
+            memcpy(host_buf, ap_host_port, hlen);
+            host_buf[hlen] = '\0';
+            port = (uint16_t)strtoul(colon + 1, NULL, 10);
+        } else {
+            strncpy(host_buf, ap_host_port, sizeof(host_buf) - 1);
+            host_buf[sizeof(host_buf) - 1] = '\0';
+        }
+        ctx.ap = ap_bridge_create(&ctx.runtime.gs);
+        if (ctx.ap && !ap_bridge_connect_live(ctx.ap, host_buf, port, ap_slot, ap_pass, true)) {
+            printf("[AP] Live connection to %s:%u failed.\n", host_buf, port);
+        }
     }
 #endif
     ctx.last_time_us = platform_time_us();
