@@ -206,6 +206,27 @@ bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model) {
     return ok;
 }
 
+bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
+                        int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate) {
+    size_t sdat_sz = 0;
+    uint8_t *sdat = read_nitrofs_file_alloc("/Audio/sound_data.sdat", &sdat_sz);
+    if (!sdat) return false;
+
+    bool ok = false;
+    DsSdatInfo info;
+    uint32_t fat_id = 0;
+    DsSdatFatEntry fe;
+    if (ds_parse_sdat(sdat, sdat_sz, &info) &&
+        ds_sdat_get_swar_fat_id(sdat, sdat_sz, &info, swar_idx, &fat_id) &&
+        ds_sdat_get_fat_entry(sdat, sdat_sz, &info, fat_id, &fe)) {
+        ok = ds_swar_decode_sample(sdat + fe.offset, fe.size, sample_idx,
+                                   out_pcm, out_sample_count, out_rate);
+    }
+
+    free(sdat);
+    return ok;
+}
+
 RomSceneSummary rom_load_title_scene(void) {
     RomSceneSummary sum;
     memset(&sum, 0, sizeof(sum));

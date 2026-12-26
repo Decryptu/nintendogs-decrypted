@@ -37,6 +37,11 @@ typedef struct SceneRuntime {
     NsbmdModel dog_model;
     bool room_model_loaded;
     NsbmdModel room_model;
+    int current_breed_idx;
+
+    int16_t *rom_sfx_pcm;
+    uint32_t rom_sfx_samples;
+    uint32_t rom_sfx_rate;
 } SceneRuntime;
 
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);

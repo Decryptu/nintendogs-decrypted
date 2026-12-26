@@ -312,6 +312,135 @@ static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t d
     }
 }
 
+static uint16_t read_tex_pltt(const uint8_t *pltt_base, size_t pltt_max, uint32_t pltt_off, uint32_t idx) {
+    uint32_t a = pltt_off + idx * 2u;
+    if (a + 2u > pltt_max) return 0x7FFFu;
+    return rd_u16(pltt_base + a);
+}
+
+static bool decode_tex0_image(const uint8_t *tex_base, size_t tex_max,
+                              const uint8_t *pltt_base, size_t pltt_max,
+                              uint32_t tex_off, uint32_t pltt_off,
+                              int fmt, int w, int h, bool pltt0_trans,
+                              uint32_t *out_rgba) {
+    int count = w * h;
+    switch (fmt) {
+    case 1: /* A3I5 */
+        for (int i = 0; i < count; ++i) {
+            if (tex_off + (uint32_t)i >= tex_max) break;
+            uint8_t b = tex_base[tex_off + (uint32_t)i];
+            uint8_t a8 = (uint8_t)(((b >> 5) & 7u) * 255u / 7u);
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, b & 0x1Fu), a8);
+        }
+        return true;
+    case 2: /* PLTT4 */
+        for (int i = 0; i < count; ++i) {
+            uint32_t bo = tex_off + (uint32_t)(i >> 2);
+            if (bo >= tex_max) break;
+            uint32_t ci = (tex_base[bo] >> ((i & 3) * 2)) & 3u;
+            uint8_t a = (pltt0_trans && ci == 0u) ? 0u : 255u;
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, ci), a);
+        }
+        return true;
+    case 3: /* PLTT16 */
+        for (int i = 0; i < count; ++i) {
+            uint32_t bo = tex_off + (uint32_t)(i >> 1);
+            if (bo >= tex_max) break;
+            uint32_t ci = (i & 1) ? (tex_base[bo] >> 4) : (tex_base[bo] & 0x0Fu);
+            uint8_t a = (pltt0_trans && ci == 0u) ? 0u : 255u;
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, ci), a);
+        }
+        return true;
+    case 4: /* PLTT256 */
+        for (int i = 0; i < count; ++i) {
+            if (tex_off + (uint32_t)i >= tex_max) break;
+            uint32_t ci = tex_base[tex_off + (uint32_t)i];
+            uint8_t a = (pltt0_trans && ci == 0u) ? 0u : 255u;
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, ci), a);
+        }
+        return true;
+    case 6: /* A5I3 */
+        for (int i = 0; i < count; ++i) {
+            if (tex_off + (uint32_t)i >= tex_max) break;
+            uint8_t b = tex_base[tex_off + (uint32_t)i];
+            uint8_t a5 = (b >> 3) & 0x1Fu;
+            uint8_t a8 = (uint8_t)((a5 << 3) | (a5 >> 2));
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, b & 7u), a8);
+        }
+        return true;
+    case 7: /* DIRECT16 */
+        for (int i = 0; i < count; ++i) {
+            uint32_t bo = tex_off + (uint32_t)i * 2u;
+            if (bo + 2u > tex_max) break;
+            uint16_t px = rd_u16(tex_base + bo);
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(px, (px & 0x8000u) ? 255u : 0u);
+        }
+        return true;
+    default:
+        /* Fallback warm fill for compressed 4x4 if index table is omitted */
+        for (int i = 0; i < count; ++i) {
+            out_rgba[i] = ds2d_rgb555_to_rgba8888(read_tex_pltt(pltt_base, pltt_max, pltt_off, (uint32_t)(i & 3)), 255u);
+        }
+        return true;
+    }
+}
+
+static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *out) {
+    if (!tex0 || tex0_size < 64u) return;
+    uint16_t tex_dict_off  = rd_u16(tex0 + 14u);
+    uint32_t tex_data_off  = rd_u32(tex0 + 20u);
+    uint16_t pltt_dict_off = rd_u16(tex0 + 52u);
+    uint32_t pltt_data_off = rd_u32(tex0 + 56u);
+
+    if (tex_dict_off >= tex0_size || tex_data_off >= tex0_size ||
+        pltt_dict_off >= tex0_size || pltt_data_off >= tex0_size) {
+        return;
+    }
+
+    NitroDict tex_dict, pltt_dict;
+    if (!parse_nitro_dict(tex0 + tex_dict_off, tex0_size - tex_dict_off, &tex_dict) || tex_dict.count == 0) {
+        return;
+    }
+    bool have_pltt_dict = parse_nitro_dict(tex0 + pltt_dict_off, tex0_size - pltt_dict_off, &pltt_dict);
+
+    out->textures = (NsbmdTexture *)calloc(tex_dict.count, sizeof(NsbmdTexture));
+    if (!out->textures) return;
+    out->texture_count = tex_dict.count;
+
+    const uint8_t *tex_base = tex0 + tex_data_off;
+    size_t tex_max = tex0_size - tex_data_off;
+    const uint8_t *pltt_base = tex0 + pltt_data_off;
+    size_t pltt_max = tex0_size - pltt_data_off;
+
+    for (uint8_t i = 0; i < tex_dict.count; ++i) {
+        NsbmdTexture *nt = &out->textures[i];
+        memcpy(nt->name, tex_dict.name_entries + (size_t)i * 16u, 16);
+        nt->name[16] = '\0';
+
+        uint32_t param = rd_u32(tex_dict.data_entries + (size_t)i * tex_dict.entry_size);
+        uint32_t t_off = (param & 0xFFFFu) * 8u;
+        int w = 8 << ((param >> 20) & 7u);
+        int h = 8 << ((param >> 23) & 7u);
+        int fmt = (int)((param >> 26) & 7u);
+        bool pltt0_trans = ((param >> 29) & 1u) != 0;
+
+        if (w <= 0 || h <= 0 || w > 1024 || h > 1024) continue;
+
+        uint32_t p_off = 0;
+        if (have_pltt_dict && pltt_dict.count > 0) {
+            uint8_t pi = (i < pltt_dict.count) ? i : 0;
+            p_off = (uint32_t)rd_u16(pltt_dict.data_entries + (size_t)pi * pltt_dict.entry_size) * 8u;
+        }
+
+        nt->rgba = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (!nt->rgba) continue;
+        nt->width = w;
+        nt->height = h;
+        decode_tex0_image(tex_base, tex_max, pltt_base, pltt_max,
+                          t_off, p_off, fmt, w, h, pltt0_trans, nt->rgba);
+    }
+}
+
 bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     if (!buf || !out || size < 24u) return false;
     if (memcmp(buf, "BMD0", 4) != 0) return false;
@@ -322,6 +451,8 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
 
     const uint8_t *mdl0 = NULL;
     size_t mdl0_size = 0;
+    const uint8_t *tex0 = NULL;
+    size_t tex0_size = 0;
     for (uint16_t i = 0; i < num_blocks; ++i) {
         uint32_t off = rd_u32(buf + 16u + (size_t)i * 4u);
         if (off + 8u > size) return false;
@@ -330,9 +461,16 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         if (memcmp(buf + off, "MDL0", 4) == 0) {
             mdl0 = buf + off;
             mdl0_size = bsz;
+        } else if (memcmp(buf + off, "TEX0", 4) == 0) {
+            tex0 = buf + off;
+            tex0_size = bsz;
         }
     }
     if (!mdl0 || mdl0_size < 20u) return false;
+
+    if (tex0) {
+        parse_tex0_block(tex0, tex0_size, out);
+    }
 
     /* Parse model dictionary at mdl0 + 8 */
     NitroDict model_dict;
@@ -370,7 +508,7 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         NsbmdSubmesh *sm = &out->submeshes[si];
         memcpy(sm->name, shp_dict.name_entries + (size_t)si * 16u, 16);
         sm->name[16] = '\0';
-        sm->texture_index = -1;
+        sm->texture_index = (out->texture_count > 0) ? (int)(si % out->texture_count) : -1;
         sm->first_vertex = out->vertex_count;
 
         if (entry_off + 20u > shp_rem) continue;
@@ -451,23 +589,62 @@ void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
     /* Simple warm directional lighting computed per vertex against normals */
     const float lx = 0.45f, ly = 0.80f, lz = 0.39f;
 
-    glDisable(GL_TEXTURE_2D);
-    glBegin(GL_TRIANGLES);
-    for (uint32_t i = 0; i < model->vertex_count; ++i) {
-        const NsbmdVertex *v = &model->vertices[i];
-        float ndotl = v->nx * lx + v->ny * ly + v->nz * lz;
-        if (ndotl < 0.0f) ndotl = 0.0f;
-        float shade = 0.42f + 0.58f * ndotl;
-        float r = v->r * shade + (highlight_pet ? 0.15f : 0.0f);
-        float g = v->g * shade + (highlight_pet ? 0.10f : 0.0f);
-        float b = v->b * shade;
-        if (r > 1.0f) r = 1.0f;
-        if (g > 1.0f) g = 1.0f;
-        if (b > 1.0f) b = 1.0f;
-        glColor3f(r, g, b);
-        glVertex3f(v->x, v->y, v->z);
+    for (uint32_t si = 0; si < model->submesh_count; ++si) {
+        const NsbmdSubmesh *sm = &model->submeshes[si];
+        if (sm->vertex_count < 3u) continue;
+
+        NsbmdTexture *tex = NULL;
+        if (sm->texture_index >= 0 && (uint32_t)sm->texture_index < model->texture_count) {
+            tex = &model->textures[sm->texture_index];
+            if (tex->rgba && tex->width > 0 && tex->height > 0) {
+                if (tex->gl_tex_id == 0u) {
+                    GLuint id = 0;
+                    glGenTextures(1, &id);
+                    glBindTexture(GL_TEXTURE_2D, id);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->width, tex->height, 0,
+                                 GL_RGBA, GL_UNSIGNED_BYTE, tex->rgba);
+                    tex->gl_tex_id = (uint32_t)id;
+                } else {
+                    glBindTexture(GL_TEXTURE_2D, (GLuint)tex->gl_tex_id);
+                }
+                glEnable(GL_TEXTURE_2D);
+            } else {
+                tex = NULL;
+                glDisable(GL_TEXTURE_2D);
+            }
+        } else {
+            glDisable(GL_TEXTURE_2D);
+        }
+
+        float inv_w = tex ? (1.0f / (float)tex->width) : 1.0f;
+        float inv_h = tex ? (1.0f / (float)tex->height) : 1.0f;
+
+        glBegin(GL_TRIANGLES);
+        for (uint32_t i = sm->first_vertex; i < sm->first_vertex + sm->vertex_count; ++i) {
+            const NsbmdVertex *v = &model->vertices[i];
+            float ndotl = v->nx * lx + v->ny * ly + v->nz * lz;
+            if (ndotl < 0.0f) ndotl = 0.0f;
+            float shade = 0.50f + 0.50f * ndotl;
+            float base_r = tex ? 1.0f : v->r;
+            float base_g = tex ? 1.0f : v->g;
+            float base_b = tex ? 1.0f : v->b;
+            float r = base_r * shade + (highlight_pet ? 0.15f : 0.0f);
+            float g = base_g * shade + (highlight_pet ? 0.10f : 0.0f);
+            float b = base_b * shade;
+            if (r > 1.0f) r = 1.0f;
+            if (g > 1.0f) g = 1.0f;
+            if (b > 1.0f) b = 1.0f;
+            glColor3f(r, g, b);
+            if (tex) glTexCoord2f(v->u * inv_w, v->v * inv_h);
+            glVertex3f(v->x, v->y, v->z);
+        }
+        glEnd();
     }
-    glEnd();
+    glDisable(GL_TEXTURE_2D);
 
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();

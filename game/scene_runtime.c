@@ -8,7 +8,22 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static const char *kStarterBreedPaths[6] = {
+    "/DogArc/Mdf_a.narc", /* Miniature Dachshund */
+    "/DogArc/Gld_a.narc", /* Golden Retriever */
+    "/DogArc/Bgl_a.narc", /* Beagle */
+    "/DogArc/Pug_a.narc", /* Pug */
+    "/DogArc/Hsk_a.narc", /* Siberian Husky */
+    "/DogArc/Siz_a.narc", /* Shih Tzu */
+};
+
+static const char *kStarterBreedNames[6] = {
+    "Miniature Dachshund", "Golden Retriever", "Beagle",
+    "Pug", "Siberian Husky", "Shih Tzu"
+};
 
 static int16_t g_sfx_chime[2048];
 static bool g_sfx_built = false;
@@ -182,11 +197,14 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     rt->camera_yaw = 25.0f;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     if (rom_mounted) {
-        rt->dog_model_loaded = rom_load_nsbmd_model("/DogArc/Mdf_a.narc", &rt->dog_model);
+        rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[0], &rt->dog_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
-        printf("3D Models: Dachshund=%s (%u verts), Room=%s (%u verts)\n",
-               rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count,
-               rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count);
+        bool sfx_ok = rom_load_sdat_swav(0, 0, &rt->rom_sfx_pcm, &rt->rom_sfx_samples, &rt->rom_sfx_rate);
+        printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex)\n",
+               rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
+               rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count);
+        printf("Retail SFX: SWAR[0][0]=%s (%u samples @ %u Hz)\n",
+               sfx_ok ? "OK" : "Fallback", rt->rom_sfx_samples, rt->rom_sfx_rate);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
 }
@@ -195,6 +213,8 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (!rt) return;
     if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+    free(rt->rom_sfx_pcm);
+    rt->rom_sfx_pcm = NULL;
     rt->dog_model_loaded = false;
     rt->room_model_loaded = false;
 }
@@ -279,12 +299,27 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if (in->touch_down && dog >= 0) {
             if (touch_click) {
                 game_pet_dog(&rt->gs, dog, 0.9f);
-                play_ui_chime(660.0f);
+                if (rt->rom_sfx_pcm && rt->rom_sfx_samples > 0u) {
+                    ds_audio_play_pcm16(ds_audio_get_mixer(), -1, rt->rom_sfx_pcm,
+                                        rt->rom_sfx_samples, rt->rom_sfx_rate, 110, 64, false, 0u);
+                } else {
+                    play_ui_chime(660.0f);
+                }
                 printf("[Pet] You petted %s! (Affection=%d, TP=%u)\n",
                        rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
                 fflush(stdout);
             }
             rt->pet_sparkle = 1.0f;
+        }
+        if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
+            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : 5;
+            rt->current_breed_idx = (rt->current_breed_idx + dir) % 6;
+            if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
+            rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[rt->current_breed_idx], &rt->dog_model);
+            printf("[Breed] Switched 3D model to %s (%u verts, %u tex)\n",
+                   kStarterBreedNames[rt->current_breed_idx],
+                   rt->dog_model.vertex_count, rt->dog_model.texture_count);
+            fflush(stdout);
         }
         if ((pressed & PLATFORM_KEY_A) && dog >= 0) {
             if (rt->gs.inventory[0] == 0) rt->gs.inventory[0] = 3;

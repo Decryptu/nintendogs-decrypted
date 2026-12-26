@@ -1,6 +1,7 @@
 #include "ds_audio.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static DsAudioMixer g_mixer;
@@ -47,6 +48,90 @@ bool ds_sdat_get_fat_entry(const uint8_t *buf, size_t size, const DsSdatInfo *in
     out->offset = read_u32_le(buf + entry_off);
     out->size   = read_u32_le(buf + entry_off + 4);
     return (out->offset + out->size <= size);
+}
+
+uint32_t ds_sdat_get_swar_count(const uint8_t *buf, size_t size, const DsSdatInfo *info) {
+    if (!buf || !info || info->info_offset + 40u > size) return 0u;
+    if (memcmp(buf + info->info_offset, "INFO", 4) != 0) return 0u;
+    uint32_t swar_rel = read_u32_le(buf + info->info_offset + 8u + 3u * 4u);
+    size_t tbl = (size_t)info->info_offset + swar_rel;
+    if (tbl + 4u > size) return 0u;
+    return read_u32_le(buf + tbl);
+}
+
+bool ds_sdat_get_swar_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *info,
+                             uint32_t swar_idx, uint32_t *out_fat_id) {
+    if (!buf || !info || !out_fat_id) return false;
+    uint32_t cnt = ds_sdat_get_swar_count(buf, size, info);
+    if (swar_idx >= cnt) return false;
+    uint32_t swar_rel = read_u32_le(buf + info->info_offset + 8u + 3u * 4u);
+    size_t entry_ptr_off = (size_t)info->info_offset + swar_rel + 4u + (size_t)swar_idx * 4u;
+    if (entry_ptr_off + 4u > size) return false;
+    uint32_t entry_rel = read_u32_le(buf + entry_ptr_off);
+    if (entry_rel == 0u) return false;
+    size_t entry_off = (size_t)info->info_offset + entry_rel;
+    if (entry_off + 2u > size) return false;
+    *out_fat_id = (uint32_t)((uint16_t)buf[entry_off] | ((uint16_t)buf[entry_off + 1] << 8));
+    return true;
+}
+
+uint32_t ds_swar_get_sample_count(const uint8_t *swar, size_t swar_size) {
+    if (!swar || swar_size < 60u) return 0u;
+    if (memcmp(swar, "SWAR", 4) != 0 || memcmp(swar + 16, "DATA", 4) != 0) return 0u;
+    return read_u32_le(swar + 56u);
+}
+
+bool ds_swar_decode_sample(const uint8_t *swar, size_t swar_size, uint32_t sample_idx,
+                           int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate) {
+    if (!swar || !out_pcm || !out_sample_count || !out_rate) return false;
+    uint32_t count = ds_swar_get_sample_count(swar, swar_size);
+    if (sample_idx >= count) return false;
+    size_t tbl_off = 60u + (size_t)sample_idx * 4u;
+    if (tbl_off + 4u > swar_size) return false;
+    uint32_t wav_off = read_u32_le(swar + tbl_off);
+    uint32_t next_off = (uint32_t)swar_size;
+    if (sample_idx + 1u < count && tbl_off + 8u <= swar_size) {
+        uint32_t no = read_u32_le(swar + tbl_off + 4u);
+        if (no > wav_off && no <= swar_size) next_off = no;
+    }
+    if (wav_off + 12u >= next_off || next_off > swar_size) return false;
+
+    const uint8_t *hdr = swar + wav_off;
+    uint8_t wave_type = hdr[0];
+    uint16_t rate = (uint16_t)hdr[2] | ((uint16_t)hdr[3] << 8);
+    const uint8_t *data = hdr + 12u;
+    size_t data_bytes = (size_t)(next_off - wav_off - 12u);
+
+    int16_t *pcm = NULL;
+    uint32_t num_samples = 0;
+
+    if (wave_type == DS_WAVE_PCM8) {
+        num_samples = (uint32_t)data_bytes;
+        pcm = (int16_t *)malloc((size_t)num_samples * sizeof(int16_t));
+        if (!pcm) return false;
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            pcm[i] = (int16_t)((int8_t)data[i]) << 8;
+        }
+    } else if (wave_type == DS_WAVE_PCM16) {
+        num_samples = (uint32_t)(data_bytes / 2u);
+        pcm = (int16_t *)malloc((size_t)num_samples * sizeof(int16_t));
+        if (!pcm) return false;
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            pcm[i] = read_s16_le(data + (size_t)i * 2u);
+        }
+    } else if (wave_type == DS_WAVE_ADPCM && data_bytes > 4u) {
+        uint32_t max_s = (uint32_t)((data_bytes - 4u) * 2u);
+        pcm = (int16_t *)malloc((size_t)max_s * sizeof(int16_t));
+        if (!pcm) return false;
+        num_samples = (uint32_t)ds_decode_ima_adpcm(data, data_bytes, pcm, max_s);
+    } else {
+        return false;
+    }
+
+    *out_pcm = pcm;
+    *out_sample_count = num_samples;
+    *out_rate = rate ? (uint32_t)rate : DS_AUDIO_SAMPLE_RATE;
+    return num_samples > 0u;
 }
 
 /* Standard IMA-ADPCM tables (DS hardware SWAV/STRM format). */

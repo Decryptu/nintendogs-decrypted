@@ -26,6 +26,10 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
 /* Load a Nitro 3D NSBMD directly from NitroFS (either a standalone .nsbmd or a BMD0 inside a .narc). */
 bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model);
 
+/* Extract and decode a real SWAV audio sample from /Audio/sound_data.sdat (caller frees *out_pcm). */
+bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
+                        int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate);
+
 /* Load the retail Nintendogs Title Screen 2D assets and verify /Audio/sound_data.sdat. */
 RomSceneSummary rom_load_title_scene(void);
 
