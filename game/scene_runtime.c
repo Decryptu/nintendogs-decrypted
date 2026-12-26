@@ -519,15 +519,25 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
         hud_draw_text(22.0f, panel_h + 26.0f, 1.5f, ap_line, 0.78f, 0.92f, 1.0f, 1.0f);
     }
 
-    /* Bottom controls bar */
-    hud_draw_rect(0.0f, (float)window_h - 32.0f, (float)window_w, 32.0f, 0.05f, 0.07f, 0.10f, 0.82f);
-    const char *hint = "CLICK/ENTER: CONTINUE  |  Q: LAYOUT";
-    if (rt->scene == SCENE_KENNEL_ADOPT) {
-        hint = "UP/DOWN: PREVIEW BREED | CLICK/ENTER: ADOPT PUPPY | X: BACK | Q: LAYOUT";
-    } else if (rt->scene == SCENE_HOME_ROOM) {
-        hint = "CLICK: PET | Z: FEED | X: WASH | A: BALL | S: TRICK | UP/DN: BREED | L/R: CAM | W: WALK | ENTER: CONTEST | BKSP: SAVE | Q: LAYOUT";
+    /* Bottom controls bar + clickable mouse/touch Quick-Action Dock in Home Room */
+    hud_draw_rect(0.0f, (float)window_h - 36.0f, (float)window_w, 36.0f, 0.05f, 0.07f, 0.10f, 0.86f);
+    if (rt->scene == SCENE_HOME_ROOM) {
+        static const char *kDockLabels[8] = {
+            "FEED", "WASH", "BALL", "TRICK", "WALK", "CONTEST", "SHOP", "OPTIONS"
+        };
+        float bw = (float)window_w / 8.0f;
+        for (int i = 0; i < 8; ++i) {
+            float bx = (float)i * bw + 4.0f;
+            hud_draw_rect(bx, (float)window_h - 32.0f, bw - 8.0f, 28.0f, 0.14f, 0.24f, 0.30f, 0.90f);
+            hud_draw_text(bx + 10.0f, (float)window_h - 23.0f, 1.5f, kDockLabels[i], 0.95f, 0.98f, 1.0f, 1.0f);
+        }
+    } else {
+        const char *hint = "CLICK/ENTER: CONTINUE  |  BACKSPACE: OPTIONS  |  Q: LAYOUT";
+        if (rt->scene == SCENE_KENNEL_ADOPT) {
+            hint = "UP/DOWN: PREVIEW BREED | CLICK/ENTER: ADOPT PUPPY | X: BACK | BKSP: OPTIONS";
+        }
+        hud_draw_text(14.0f, (float)window_h - 23.0f, 1.5f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
     }
-    hud_draw_text(14.0f, (float)window_h - 22.0f, 1.45f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
 
     /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay */
     if (rt->options_open) {
@@ -748,7 +758,21 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
 
     case SCENE_HOME_ROOM: {
         int dog = rt->gs.selected_dog;
-        if (in->touch_down && dog >= 0) {
+        bool dock_clicked = false;
+        if (touch_click && in->touch_y >= 172u && dog >= 0) {
+            /* Bottom touch dock: 8 equal buttons across DS X 0..255 */
+            int btn = (int)(in->touch_x / 32u);
+            dock_clicked = true;
+            if (btn == 0)      pressed |= PLATFORM_KEY_A;
+            else if (btn == 1) scene_runtime_switch(rt, SCENE_BATH_ROOM);
+            else if (btn == 2) pressed |= PLATFORM_KEY_X;
+            else if (btn == 3) pressed |= PLATFORM_KEY_Y;
+            else if (btn == 4) pressed |= PLATFORM_KEY_R;
+            else if (btn == 5) pressed |= PLATFORM_KEY_START;
+            else if (btn == 6) scene_runtime_switch(rt, SCENE_SHOP);
+            else if (btn == 7) rt->options_open = true;
+        }
+        if (!dock_clicked && in->touch_down && dog >= 0) {
             if (touch_click) {
                 game_pet_dog(&rt->gs, dog, 0.9f);
                 play_retail_sfx(rt, 0, 660.0f);
