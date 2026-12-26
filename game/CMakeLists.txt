@@ -3,6 +3,7 @@ add_library(nintendogs_game STATIC
     gameplay.c
     pc_options.c
     rom_scene_loader.c
+    scene_runtime.c
 )
 
 target_include_directories(nintendogs_game PUBLIC

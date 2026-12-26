@@ -8,6 +8,7 @@
 #include "pc_options.h"
 #include "platform_app.h"
 #include "rom_scene_loader.h"
+#include "scene_runtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@ typedef struct HostLoopCtx {
     PlatformApp *app;
     PcEnhancementConfig pc_cfg;
     PcFramePacer pacer;
+    SceneRuntime runtime;
     uint64_t last_time_us;
     int width;
     int height;
@@ -39,6 +41,10 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     ctx->last_time_us = now;
     pc_pacer_advance(&ctx->pacer, dt);
 
+    PlatformInputState in;
+    platform_app_get_input(ctx->app, &in);
+    scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
+
     /* Render both DS 2D engines (with BG0 3D composited when active). */
     Ds2dEngine *eng_main = ds2d_get_engine(0);
     Ds2dEngine *eng_sub = ds2d_get_engine(1);
@@ -46,14 +52,11 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     ds2d_engine_render(eng_sub);
 
     if (!ctx->headless) {
-        bool main_on_top = (GX_GetDispSelect() == GX_DISP_SELECT_MAIN_SUB);
-        const uint32_t *top_fb = main_on_top ? eng_main->framebuffer : eng_sub->framebuffer;
-        const uint32_t *bot_fb = main_on_top ? eng_sub->framebuffer : eng_main->framebuffer;
-
+        /* Engine 0 = Primary/Bottom screen, Engine 1 = Secondary/Top screen. */
         ds_compositor_present_gl(&ctx->pc_cfg.compositor,
                                  ctx->width, ctx->height,
-                                 top_fb, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT,
-                                 bot_fb, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
+                                 eng_sub->framebuffer, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT,
+                                 eng_main->framebuffer, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
         platform_app_present(ctx->app);
         platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
     }
@@ -116,7 +119,7 @@ int main(int argc, char **argv) {
         const NdsRomHeader *h = nds_rom_header(rom);
         NintendogsEditionInfo ed;
         bool known = nds_detect_edition(h, &ed);
-        printf("Loaded ROM: '%s' [%s] — %s (CRC16 %s, %u files, %u ARM9 overlays)\n",
+        printf("Loaded ROM: '%s' [%s] - %s (CRC16 %s, %u files, %u ARM9 overlays)\n",
                h->game_title, h->game_code,
                known ? ed.display_name : "Unknown Edition",
                nds_rom_verify_header_crc(rom) ? "OK" : "MISMATCH",
@@ -168,6 +171,7 @@ int main(int argc, char **argv) {
     ctx.app = app;
     ctx.pc_cfg = pc_cfg;
     pc_pacer_init(&ctx.pacer);
+    scene_runtime_init(&ctx.runtime, rom != NULL);
     ctx.last_time_us = platform_time_us();
     ctx.width = cfg.width;
     ctx.height = cfg.height;
