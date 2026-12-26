@@ -732,16 +732,20 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
             int choice = rt->menu_cursor;
             if (touch_click) {
-                /* Hit-test the real retail cns_main_menu.narc OAM button regions:
-                 *   Top button (Y < 116): Home Room (or Kennel if no dog yet)
-                 *   Bottom-left (X < 128, Y >= 116): Kennel / Adopt
-                 *   Bottom-right (X >= 128, Y >= 116): Walk / Go Out */
-                if (in->touch_y < 116u) {
-                    choice = (rt->gs.selected_dog >= 0) ? 1 : 0;
-                } else if (in->touch_x < 128u) {
-                    choice = 0; /* Kennel */
+                /* Hit-test the exact centered retail cns_main_menu.narc OAM buttons:
+                 *   Top-left (Shopping):      x < 128, y < 100 -> Shop
+                 *   Top-right (Walk):         x >= 128, y < 100 -> Walk in Park
+                 *   Bottom-left (Kennel):     x < 100, y >= 100 -> Kennel
+                 *   Bottom-center (Contests): 100..195, y >= 100 -> Contests
+                 *   Bottom-right (Home):      x >= 195, y >= 100 -> Home Room */
+                if (in->touch_y < 100u) {
+                    choice = (in->touch_x < 128u) ? 4 : 2;
+                } else if (in->touch_x < 100u) {
+                    choice = 0;
+                } else if (in->touch_x < 195u) {
+                    choice = 3;
                 } else {
-                    choice = 2; /* Walk in Park */
+                    choice = 1;
                 }
             }
             if (choice > 0 && rt->gs.selected_dog < 0) {

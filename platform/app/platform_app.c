@@ -41,9 +41,15 @@ struct PlatformApp {
     int client_w;
     int client_h;
 
+#define PLATFORM_WAVE_BUFS   4
+#define PLATFORM_WAVE_FRAMES 2048
+
     HWAVEOUT wave_out;
-    WAVEHDR wave_hdr[2];
-    int16_t wave_buf[2][1024 * 2];
+    WAVEHDR wave_hdr[PLATFORM_WAVE_BUFS];
+    int16_t wave_buf[PLATFORM_WAVE_BUFS][PLATFORM_WAVE_FRAMES * 2];
+    HANDLE wave_event;
+    HANDLE wave_thread;
+    volatile LONG wave_stop;
     bool wave_open;
 
     HWAVEIN wave_in;
@@ -366,14 +372,6 @@ bool platform_app_poll(PlatformApp *app) {
             DispatchMessageA(&msg);
         }
     }
-    if (app->wave_open && app->audio_running && app->audio_cb) {
-        for (int i = 0; i < 2; ++i) {
-            if (app->wave_hdr[i].dwFlags & WHDR_DONE) {
-                app->audio_cb(app->wave_buf[i], 1024u, app->audio_userdata);
-                waveOutWrite(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
-            }
-        }
-    }
     if (app->mic_open && app->mic_running && app->mic_cb) {
         for (int i = 0; i < 2; ++i) {
             if (app->mic_hdr[i].dwFlags & WHDR_DONE) {
@@ -537,6 +535,26 @@ void platform_app_set_input(PlatformApp *app, const PlatformInputState *in) {
     app->input = *in;
 }
 
+#ifdef _WIN32
+static DWORD WINAPI platform_wave_thread_proc(LPVOID param) {
+    PlatformApp *app = (PlatformApp *)param;
+    while (!InterlockedCompareExchange(&app->wave_stop, 0, 0)) {
+        WaitForSingleObject(app->wave_event, 50);
+        if (InterlockedCompareExchange(&app->wave_stop, 0, 0)) break;
+        for (int i = 0; i < PLATFORM_WAVE_BUFS; ++i) {
+            if (app->wave_hdr[i].dwFlags & WHDR_DONE) {
+                memset(app->wave_buf[i], 0, sizeof(app->wave_buf[i]));
+                if (app->audio_cb) {
+                    app->audio_cb(app->wave_buf[i], PLATFORM_WAVE_FRAMES, app->audio_userdata);
+                }
+                waveOutWrite(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
+    return 0;
+}
+#endif
+
 bool platform_app_audio_start(PlatformApp *app, uint32_t sample_rate, PlatformAudioCallback cb, void *userdata) {
     if (!app || sample_rate == 0 || !cb) {
         return false;
@@ -557,17 +575,28 @@ bool platform_app_audio_start(PlatformApp *app, uint32_t sample_rate, PlatformAu
         wf.nBlockAlign = (WORD)(wf.nChannels * (wf.wBitsPerSample / 8));
         wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
 
-        if (waveOutOpen(&app->wave_out, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+        app->wave_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+        app->wave_stop = 0;
+        if (app->wave_event &&
+            waveOutOpen(&app->wave_out, WAVE_MAPPER, &wf,
+                        (DWORD_PTR)app->wave_event, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
             app->wave_open = true;
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < PLATFORM_WAVE_BUFS; ++i) {
                 memset(&app->wave_hdr[i], 0, sizeof(WAVEHDR));
                 memset(app->wave_buf[i], 0, sizeof(app->wave_buf[i]));
                 app->wave_hdr[i].lpData = (LPSTR)app->wave_buf[i];
                 app->wave_hdr[i].dwBufferLength = (DWORD)sizeof(app->wave_buf[i]);
                 waveOutPrepareHeader(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
-                app->audio_cb(app->wave_buf[i], 1024u, app->audio_userdata);
+                app->audio_cb(app->wave_buf[i], PLATFORM_WAVE_FRAMES, app->audio_userdata);
                 waveOutWrite(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
             }
+            app->wave_thread = CreateThread(NULL, 0, platform_wave_thread_proc, app, 0, NULL);
+            if (app->wave_thread) {
+                SetThreadPriority(app->wave_thread, THREAD_PRIORITY_ABOVE_NORMAL);
+            }
+        } else if (app->wave_event) {
+            CloseHandle(app->wave_event);
+            app->wave_event = NULL;
         }
     }
 #endif
@@ -580,11 +609,22 @@ void platform_app_audio_stop(PlatformApp *app) {
     }
 #ifdef _WIN32
     if (app->wave_open) {
+        InterlockedExchange(&app->wave_stop, 1);
+        if (app->wave_event) SetEvent(app->wave_event);
+        if (app->wave_thread) {
+            WaitForSingleObject(app->wave_thread, 1000);
+            CloseHandle(app->wave_thread);
+            app->wave_thread = NULL;
+        }
         waveOutReset(app->wave_out);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < PLATFORM_WAVE_BUFS; ++i) {
             waveOutUnprepareHeader(app->wave_out, &app->wave_hdr[i], sizeof(WAVEHDR));
         }
         waveOutClose(app->wave_out);
+        if (app->wave_event) {
+            CloseHandle(app->wave_event);
+            app->wave_event = NULL;
+        }
         app->wave_open = false;
     }
 #endif

@@ -124,6 +124,8 @@ static bool load_jncd_jncl_to_oam(Ds2dEngine *eng, const uint8_t *jncd, size_t j
         if (base_y >= 192) base_y -= 256;
 
         size_t cioff = (size_t)o_ci + (size_t)cell_id * 6u;
+        uint8_t cell_w     = jncd[cioff + 0u];
+        uint8_t cell_h     = jncd[cioff + 1u];
         uint16_t first_oam = rd_u16_le(jncd + cioff + 2u);
         uint16_t num_oam   = rd_u16_le(jncd + cioff + 4u);
 
@@ -139,8 +141,9 @@ static bool load_jncd_jncl_to_oam(Ds2dEngine *eng, const uint8_t *jncd, size_t j
             int rel_x = (int)(a1 & 0x1FFu);
             if (rel_x >= 256) rel_x -= 512;
 
-            int sx = base_x + rel_x;
-            int sy = base_y + rel_y;
+            /* JNCL (base_x, base_y) is the center anchor of the cell */
+            int sx = base_x - (int)(cell_w / 2u) + rel_x;
+            int sy = base_y - (int)(cell_h / 2u) + rel_y;
             if (sx < -64 || sx >= 256 || sy < -64 || sy >= 192) continue;
 
             uint16_t final_a0 = (a0 & 0xFF00u) | (uint16_t)(sy & 0xFF);
