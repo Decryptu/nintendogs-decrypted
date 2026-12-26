@@ -36,7 +36,7 @@ bool nitro_parse_bmg(const uint8_t *buf, size_t size, NitroBmgInfo *out) {
     bool have_dat1 = false;
     while (off + 8u <= size) {
         uint32_t sec_sz = rd_u32_le(buf + off + 4u);
-        if (sec_sz < 8u || off + sec_sz > size) break;
+        if (sec_sz < 8u || (size_t)sec_sz > size - off) break;
         if (memcmp(buf + off, "INF1", 4) == 0 && sec_sz >= 16u) {
             out->message_count = rd_u16_le(buf + off + 8u);
             out->entry_size    = rd_u16_le(buf + off + 10u);

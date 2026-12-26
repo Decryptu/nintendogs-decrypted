@@ -14,6 +14,9 @@ target_link_libraries(nintendogs_ap PUBLIC
 
 if(WIN32)
     target_link_libraries(nintendogs_ap PRIVATE winhttp)
+elseif(UNIX)
+    find_package(Threads REQUIRED)
+    target_link_libraries(nintendogs_ap PUBLIC Threads::Threads)
 endif()
 
 if(TARGET nintendogs_native)

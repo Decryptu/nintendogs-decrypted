@@ -124,9 +124,11 @@ void ds_compositor_compute_layout(const DsCompositorConfig *cfg,
         if (!cfg->swap_screens) {
             out->bottom_rect = primary;
             out->top_rect = secondary;
-            return;
+        } else {
+            out->top_rect = primary;
+            out->bottom_rect = secondary;
         }
-        break;
+        return;
     }
     }
 
@@ -161,18 +163,29 @@ bool ds_compositor_window_to_touch(const DsCompositorLayout *layout,
 
 static GLuint g_tex_top = 0;
 static GLuint g_tex_bot = 0;
+static int g_tex_top_w = 0, g_tex_top_h = 0;
+static int g_tex_bot_w = 0, g_tex_bot_h = 0;
 
-static void draw_textured_rect(GLuint *tex_id, const DsScreenRect *r, int window_w, int window_h,
+static void draw_textured_rect(GLuint *tex_id, int *cached_w, int *cached_h,
+                               const DsScreenRect *r, int window_w, int window_h,
                                const uint32_t *rgba, int tex_w, int tex_h, DsScreenFilter filter) {
     if (!rgba || r->w <= 0 || r->h <= 0 || tex_w <= 0 || tex_h <= 0) return;
+    bool newly_created = false;
     if (*tex_id == 0) {
         glGenTextures(1, tex_id);
+        newly_created = true;
     }
     glBindTexture(GL_TEXTURE_2D, *tex_id);
     GLint gl_filter = (filter == DS_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex_w, tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    if (newly_created || *cached_w != tex_w || *cached_h != tex_h) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex_w, tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        *cached_w = tex_w;
+        *cached_h = tex_h;
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, tex_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    }
 
     float x0 = (2.0f * (float)r->x / (float)window_w) - 1.0f;
     float x1 = (2.0f * (float)(r->x + r->w) / (float)window_w) - 1.0f;
@@ -198,18 +211,28 @@ void ds_compositor_present_gl(const DsCompositorConfig *cfg,
     DsScreenFilter filter = cfg ? cfg->filter : DS_FILTER_LINEAR;
 
     glViewport(0, 0, window_w, window_h);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
     glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glEnable(GL_TEXTURE_2D);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
     if (cfg && cfg->layout == PLATFORM_LAYOUT_WIDESCREEN_PIP) {
-        /* Draw primary bottom screen first, then PiP top screen on top. */
-        draw_textured_rect(&g_tex_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
-        draw_textured_rect(&g_tex_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+        if (!cfg->swap_screens) {
+            draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+            draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+        } else {
+            draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+            draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+        }
     } else {
-        draw_textured_rect(&g_tex_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
-        draw_textured_rect(&g_tex_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+        draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+        draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
     }
 
     glDisable(GL_TEXTURE_2D);

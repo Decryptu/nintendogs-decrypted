@@ -158,8 +158,9 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         } else if (ctx->runtime.ap_host_input[0]) {
             snprintf(host, sizeof(host), "%s", ctx->runtime.ap_host_input);
         }
+        bool use_tls = (strcmp(host, "localhost") != 0 && strcmp(host, "127.0.0.1") != 0);
         bool ok = ctx->ap && ap_bridge_connect_live(ctx->ap, host, port,
-                                                    ctx->runtime.ap_slot_input, "", false);
+                                                    ctx->runtime.ap_slot_input, "", use_tls);
         scene_runtime_show_toast(&ctx->runtime, ok ? "CONNECTED TO AP SERVER!" : "AP CONNECT FAILED!");
     }
     if (ctx->runtime.ap_chat_request) {
@@ -233,7 +234,12 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
             }
         }
         platform_app_present(ctx->app);
-        platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
+        uint64_t target_us = ctx->pc_cfg.target_fps >= 60 ? 16667ULL : 33333ULL;
+        uint64_t elapsed_us = platform_time_us() - now;
+        if (elapsed_us < target_us) {
+            uint32_t rem_ms = (uint32_t)((target_us - elapsed_us) / 1000ULL);
+            if (rem_ms > 0u) platform_sleep_ms(rem_ms);
+        }
     }
     return TRUE;
 }

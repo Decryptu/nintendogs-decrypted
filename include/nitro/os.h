@@ -43,7 +43,8 @@ typedef enum OSArenaId {
 } OSArenaId;
 
 typedef struct OSMutex {
-    void *native_lock;
+    u64 lock_storage[12];
+    BOOL lock_init;
     u32 lock_count;
 } OSMutex;
 

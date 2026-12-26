@@ -48,6 +48,8 @@ typedef struct DsAudioChannel {
 typedef struct DsAudioMixer {
     uint32_t output_rate;
     uint8_t master_volume; /* 0..127 */
+    bool lock_init;
+    uint64_t lock_storage[12];
     DsAudioChannel ch[DS_AUDIO_CHANNELS];
 } DsAudioMixer;
 
@@ -101,10 +103,12 @@ size_t ds_decode_ima_adpcm(const uint8_t *src, size_t src_bytes, int16_t *dst_pc
 /* 16-channel mixer */
 DsAudioMixer *ds_audio_get_mixer(void);
 void ds_audio_mixer_init(DsAudioMixer *m, uint32_t output_rate);
+void ds_audio_mixer_shutdown(DsAudioMixer *m);
 int  ds_audio_play_pcm16(DsAudioMixer *m, int channel, const int16_t *pcm,
                          uint32_t length_samples, uint32_t sample_rate,
                          uint8_t volume, uint8_t pan, bool loop, uint32_t loop_start);
 void ds_audio_stop_channel(DsAudioMixer *m, int channel);
+void ds_audio_stop_all(DsAudioMixer *m);
 void ds_audio_mix(DsAudioMixer *m, int16_t *out_stereo, size_t frame_count);
 
 /* Microphone & No-Mic Fallback */

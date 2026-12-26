@@ -4,6 +4,49 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void mixer_lock_init(DsAudioMixer *m) {
+    InitializeCriticalSection((CRITICAL_SECTION *)m->lock_storage);
+    m->lock_init = true;
+}
+static void mixer_lock_destroy(DsAudioMixer *m) {
+    if (m->lock_init) {
+        DeleteCriticalSection((CRITICAL_SECTION *)m->lock_storage);
+        m->lock_init = false;
+    }
+}
+static void mixer_lock(DsAudioMixer *m) {
+    if (m->lock_init) EnterCriticalSection((CRITICAL_SECTION *)m->lock_storage);
+}
+static void mixer_unlock(DsAudioMixer *m) {
+    if (m->lock_init) LeaveCriticalSection((CRITICAL_SECTION *)m->lock_storage);
+}
+#else
+#include <pthread.h>
+static void mixer_lock_init(DsAudioMixer *m) {
+    pthread_mutex_init((pthread_mutex_t *)m->lock_storage, NULL);
+    m->lock_init = true;
+}
+static void mixer_lock_destroy(DsAudioMixer *m) {
+    if (m->lock_init) {
+        pthread_mutex_destroy((pthread_mutex_t *)m->lock_storage);
+        m->lock_init = false;
+    }
+}
+static void mixer_lock(DsAudioMixer *m) {
+    if (m->lock_init) pthread_mutex_lock((pthread_mutex_t *)m->lock_storage);
+}
+static void mixer_unlock(DsAudioMixer *m) {
+    if (m->lock_init) pthread_mutex_unlock((pthread_mutex_t *)m->lock_storage);
+}
+#endif
+
+static bool range_ok(size_t off, size_t len, size_t total) {
+    return off <= total && len <= total - off;
+}
+
 static DsAudioMixer g_mixer;
 static bool g_mixer_init = false;
 static DsMicState g_mic;
@@ -34,7 +77,7 @@ bool ds_parse_sdat(const uint8_t *buf, size_t size, DsSdatInfo *out) {
     out->fat_offset  = read_u32_le(buf + 32);
     out->file_offset = read_u32_le(buf + 40);
 
-    if (out->fat_offset + 12u <= size && memcmp(buf + out->fat_offset, "FAT ", 4) == 0) {
+    if (range_ok((size_t)out->fat_offset, 12u, size) && memcmp(buf + out->fat_offset, "FAT ", 4) == 0) {
         out->fat_entry_count = read_u32_le(buf + out->fat_offset + 8);
     }
     return true;
@@ -43,19 +86,21 @@ bool ds_parse_sdat(const uint8_t *buf, size_t size, DsSdatInfo *out) {
 bool ds_sdat_get_fat_entry(const uint8_t *buf, size_t size, const DsSdatInfo *info,
                            uint32_t file_id, DsSdatFatEntry *out) {
     if (!buf || !info || !out || file_id >= info->fat_entry_count) return false;
+    if ((size_t)file_id > (size / 16u)) return false;
     size_t entry_off = (size_t)info->fat_offset + 12u + (size_t)file_id * 16u;
-    if (entry_off + 8u > size) return false;
+    if (!range_ok(entry_off, 8u, size)) return false;
     out->offset = read_u32_le(buf + entry_off);
     out->size   = read_u32_le(buf + entry_off + 4);
-    return (out->offset + out->size <= size);
+    return range_ok((size_t)out->offset, (size_t)out->size, size);
 }
 
 uint32_t ds_sdat_get_swar_count(const uint8_t *buf, size_t size, const DsSdatInfo *info) {
-    if (!buf || !info || info->info_offset + 40u > size) return 0u;
+    if (!buf || !info || !range_ok((size_t)info->info_offset, 40u, size)) return 0u;
     if (memcmp(buf + info->info_offset, "INFO", 4) != 0) return 0u;
     uint32_t swar_rel = read_u32_le(buf + info->info_offset + 8u + 3u * 4u);
+    if (!range_ok((size_t)info->info_offset, (size_t)swar_rel, size)) return 0u;
     size_t tbl = (size_t)info->info_offset + swar_rel;
-    if (tbl + 4u > size) return 0u;
+    if (!range_ok(tbl, 4u, size)) return 0u;
     return read_u32_le(buf + tbl);
 }
 
@@ -76,11 +121,12 @@ bool ds_sdat_get_swar_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *
 }
 
 uint32_t ds_sdat_get_seq_count(const uint8_t *buf, size_t size, const DsSdatInfo *info) {
-    if (!buf || !info || info->info_offset + 16u > size) return 0u;
+    if (!buf || !info || !range_ok((size_t)info->info_offset, 16u, size)) return 0u;
     if (memcmp(buf + info->info_offset, "INFO", 4) != 0) return 0u;
     uint32_t seq_rel = read_u32_le(buf + info->info_offset + 8u);
+    if (!range_ok((size_t)info->info_offset, (size_t)seq_rel, size)) return 0u;
     size_t tbl = (size_t)info->info_offset + seq_rel;
-    if (tbl + 4u > size) return 0u;
+    if (!range_ok(tbl, 4u, size)) return 0u;
     return read_u32_le(buf + tbl);
 }
 
@@ -119,18 +165,19 @@ bool ds_sdat_get_seq_bank_id(const uint8_t *buf, size_t size, const DsSdatInfo *
 bool ds_sdat_get_bank_info(const uint8_t *buf, size_t size, const DsSdatInfo *info,
                            uint32_t bank_idx, uint32_t *out_sbnk_fat_id, uint16_t out_swar_ids[4]) {
     if (!buf || !info || !out_sbnk_fat_id || !out_swar_ids) return false;
-    if (info->info_offset + 24u > size || memcmp(buf + info->info_offset, "INFO", 4) != 0) return false;
+    if (!range_ok((size_t)info->info_offset, 24u, size) || memcmp(buf + info->info_offset, "INFO", 4) != 0) return false;
     uint32_t bank_rel = read_u32_le(buf + info->info_offset + 8u + 2u * 4u);
+    if (!range_ok((size_t)info->info_offset, (size_t)bank_rel, size)) return false;
     size_t tbl = (size_t)info->info_offset + bank_rel;
-    if (tbl + 4u > size) return false;
+    if (!range_ok(tbl, 4u, size)) return false;
     uint32_t cnt = read_u32_le(buf + tbl);
     if (bank_idx >= cnt) return false;
     size_t entry_ptr_off = tbl + 4u + (size_t)bank_idx * 4u;
-    if (entry_ptr_off + 4u > size) return false;
+    if (!range_ok(entry_ptr_off, 4u, size)) return false;
     uint32_t entry_rel = read_u32_le(buf + entry_ptr_off);
-    if (entry_rel == 0u) return false;
+    if (entry_rel == 0u || !range_ok((size_t)info->info_offset, (size_t)entry_rel, size)) return false;
     size_t entry_off = (size_t)info->info_offset + entry_rel;
-    if (entry_off + 12u > size) return false;
+    if (!range_ok(entry_off, 12u, size)) return false;
     *out_sbnk_fat_id = (uint32_t)((uint16_t)buf[entry_off] | ((uint16_t)buf[entry_off + 1] << 8));
     for (int i = 0; i < 4; ++i) {
         size_t o = entry_off + 4u + (size_t)i * 2u;
@@ -165,7 +212,8 @@ bool ds_swar_decode_sample_ex(const uint8_t *swar, size_t swar_size, uint32_t sa
         uint32_t no = read_u32_le(swar + tbl_off + 4u);
         if (no > wav_off && no <= swar_size) next_off = no;
     }
-    if (wav_off + 12u >= next_off || next_off > swar_size) return false;
+    if ((size_t)wav_off >= swar_size || (size_t)next_off > swar_size ||
+        (size_t)next_off <= (size_t)wav_off + 12u) return false;
 
     const uint8_t *hdr = swar + wav_off;
     uint8_t wave_type = hdr[0];
@@ -205,13 +253,18 @@ bool ds_swar_decode_sample_ex(const uint8_t *swar, size_t swar_size, uint32_t sa
         return false;
     }
 
+    if (num_samples == 0u) {
+        free(pcm);
+        return false;
+    }
+
     if (loop_start_samples >= num_samples) loop_start_samples = 0u;
     *out_pcm = pcm;
     *out_sample_count = num_samples;
     *out_rate = rate ? (uint32_t)rate : DS_AUDIO_SAMPLE_RATE;
     if (out_loop) *out_loop = loop_flag;
     if (out_loop_start) *out_loop_start = loop_start_samples;
-    return num_samples > 0u;
+    return true;
 }
 
 /* Standard IMA-ADPCM tables (DS hardware SWAV/STRM format). */
@@ -272,12 +325,20 @@ void ds_audio_mixer_init(DsAudioMixer *m, uint32_t output_rate) {
     memset(m, 0, sizeof(*m));
     m->output_rate = output_rate ? output_rate : DS_AUDIO_SAMPLE_RATE;
     m->master_volume = 127;
+    mixer_lock_init(m);
+}
+
+void ds_audio_mixer_shutdown(DsAudioMixer *m) {
+    if (!m) return;
+    ds_audio_stop_all(m);
+    mixer_lock_destroy(m);
 }
 
 int ds_audio_play_pcm16(DsAudioMixer *m, int channel, const int16_t *pcm,
                         uint32_t length_samples, uint32_t sample_rate,
                         uint8_t volume, uint8_t pan, bool loop, uint32_t loop_start) {
     if (!m || !pcm || length_samples == 0u || sample_rate == 0u) return -1;
+    mixer_lock(m);
     if (channel < 0 || channel >= DS_AUDIO_CHANNELS) {
         channel = -1;
         for (int i = 0; i < DS_AUDIO_CHANNELS; ++i) {
@@ -289,7 +350,7 @@ int ds_audio_play_pcm16(DsAudioMixer *m, int channel, const int16_t *pcm,
         if (channel < 0) channel = 0;
     }
     DsAudioChannel *c = &m->ch[channel];
-    c->active = true;
+    c->active = false;
     c->loop = loop;
     c->pcm16 = pcm;
     c->length_samples = length_samples;
@@ -298,17 +359,47 @@ int ds_audio_play_pcm16(DsAudioMixer *m, int channel, const int16_t *pcm,
     c->step = (double)sample_rate / (double)m->output_rate;
     c->volume = (volume > 127) ? 127 : volume;
     c->pan = (pan > 127) ? 127 : pan;
+    c->active = true;
+    mixer_unlock(m);
     return channel;
 }
 
 void ds_audio_stop_channel(DsAudioMixer *m, int channel) {
     if (!m || channel < 0 || channel >= DS_AUDIO_CHANNELS) return;
+    mixer_lock(m);
     m->ch[channel].active = false;
+    m->ch[channel].pcm16 = NULL;
+    mixer_unlock(m);
+}
+
+void ds_audio_stop_all(DsAudioMixer *m) {
+    if (!m) return;
+    mixer_lock(m);
+    for (int i = 0; i < DS_AUDIO_CHANNELS; ++i) {
+        m->ch[i].active = false;
+        m->ch[i].pcm16 = NULL;
+    }
+    mixer_unlock(m);
 }
 
 void ds_audio_mix(DsAudioMixer *m, int16_t *out_stereo, size_t frame_count) {
     if (!m || !out_stereo || frame_count == 0u) return;
+    mixer_lock(m);
     float master = (float)m->master_volume / 127.0f;
+    float gain_l[DS_AUDIO_CHANNELS];
+    float gain_r[DS_AUDIO_CHANNELS];
+    for (int i = 0; i < DS_AUDIO_CHANNELS; ++i) {
+        DsAudioChannel *c = &m->ch[i];
+        if (c->active && c->pcm16) {
+            float vol = ((float)c->volume / 127.0f) * master;
+            float pan_r = (float)c->pan / 127.0f;
+            gain_l[i] = vol * (1.0f - pan_r);
+            gain_r[i] = vol * pan_r;
+        } else {
+            gain_l[i] = 0.0f;
+            gain_r[i] = 0.0f;
+        }
+    }
 
     for (size_t f = 0; f < frame_count; ++f) {
         float acc_l = 0.0f;
@@ -329,18 +420,17 @@ void ds_audio_mix(DsAudioMixer *m, int16_t *out_stereo, size_t frame_count) {
                 }
             }
 
-            float sample = (float)c->pcm16[idx] * ((float)c->volume / 127.0f);
-            float pan_r = (float)c->pan / 127.0f;
-            float pan_l = 1.0f - pan_r;
-            acc_l += sample * pan_l;
-            acc_r += sample * pan_r;
+            float sample = (float)c->pcm16[idx];
+            acc_l += sample * gain_l[i];
+            acc_r += sample * gain_r[i];
 
             c->pos += c->step;
         }
 
-        out_stereo[f * 2 + 0] = clamp_s16((int32_t)(acc_l * master));
-        out_stereo[f * 2 + 1] = clamp_s16((int32_t)(acc_r * master));
+        out_stereo[f * 2 + 0] = clamp_s16((int32_t)acc_l);
+        out_stereo[f * 2 + 1] = clamp_s16((int32_t)acc_r);
     }
+    mixer_unlock(m);
 }
 
 DsMicState *ds_mic_get_state(void) {

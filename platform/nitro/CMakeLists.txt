@@ -23,3 +23,8 @@ target_link_libraries(nintendogs_nitro PUBLIC
 if(UNIX AND NOT APPLE)
     target_link_libraries(nintendogs_nitro PUBLIC m)
 endif()
+
+if(UNIX)
+    find_package(Threads REQUIRED)
+    target_link_libraries(nintendogs_nitro PUBLIC Threads::Threads)
+endif()

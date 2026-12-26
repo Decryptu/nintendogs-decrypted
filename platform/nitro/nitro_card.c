@@ -4,6 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
+
 static char g_save_path[512] = "saves/nintendogs.sav";
 static bool g_memory_only = false;
 static int g_rolling_backups = 3;
@@ -65,6 +72,25 @@ static void card_rotate_backups(void) {
     }
 }
 
+static void card_ensure_parent_dir(const char *path) {
+    char dir[512];
+    strncpy(dir, path, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = '\0';
+    for (char *p = dir; *p; ++p) {
+        if (*p == '/' || *p == '\\') {
+            if (p == dir || (p == dir + 2 && dir[1] == ':')) continue;
+            char saved = *p;
+            *p = '\0';
+#ifdef _WIN32
+            _mkdir(dir);
+#else
+            mkdir(dir, 0755);
+#endif
+            *p = saved;
+        }
+    }
+}
+
 static BOOL card_flush_to_disk(void) {
     if (!g_save_mem || g_backup_size == 0) {
         return FALSE;
@@ -72,14 +98,29 @@ static BOOL card_flush_to_disk(void) {
     if (g_memory_only || g_save_path[0] == '\0') {
         return TRUE;
     }
-    card_rotate_backups();
-    FILE *fp = fopen(g_save_path, "wb");
+    card_ensure_parent_dir(g_save_path);
+
+    char tmp_path[540];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", g_save_path);
+    FILE *fp = fopen(tmp_path, "wb");
     if (!fp) {
         return FALSE;
     }
     size_t written = fwrite(g_save_mem, 1, g_backup_size, fp);
+    int flush_ok = (fflush(fp) == 0);
     fclose(fp);
-    return written == g_backup_size ? TRUE : FALSE;
+    if (written != g_backup_size || !flush_ok) {
+        remove(tmp_path);
+        return FALSE;
+    }
+
+    card_rotate_backups();
+    remove(g_save_path);
+    if (rename(tmp_path, g_save_path) != 0) {
+        remove(tmp_path);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 void CARD_HostSetSavePath(const char *path) {

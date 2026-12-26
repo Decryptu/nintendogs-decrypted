@@ -247,19 +247,17 @@ static int test_decompression(void) {
     CHECK(nitro_uncomp_auto(rle_src, sizeof(rle_src), out, sizeof(out)) == 7);
     CHECK(memcmp(out, "XYZZZZZ", 7) == 0);
 
-    /* 3. Huffman 8-bit: 2-symbol tree ('A' on 0, 'B' on 1) -> decompress "ABBA" (4 bytes):
-     *    tree_size_byte = 1 -> tree_size = 4 bytes at offset 4..7:
+    /* 3. Huffman 8-bit (DS BIOS SWI 0x13 spec): 2-symbol tree ('A' on 0, 'B' on 1) -> "ABBA" (4 bytes):
+     *    tree_size_byte = 1 -> tree_size = (1 + 1) * 2 = 4 bytes at offsets 4..7 (data starts at 8):
      *      [4] = 1 (tree size)
-     *      [5] = root node: both children are leaves (0x80 | 0x40 = 0xC0), offset=0 -> next = 0 + 2 = 2
-     *      [6] = padding
-     *      [7] = left leaf 'A' (tree_base + 2 = 5 + 2 = 7)
-     *      [8] = right leaf 'B' (tree_base + 3 = 5 + 3 = 8)
-     *    Wait: tree_size = (src[4] + 1) * 2 = (2 + 1) * 2 = 6 bytes -> data starts at 4 + 6 = 10
+     *      [5] = root node: both children are leaves (0x80 | 0x40 = 0xC0), offset=0
+     *      [6] = left leaf 'A'  ((5 & ~1) + (0 + 1) * 2 + 0 = 6)
+     *      [7] = right leaf 'B' ((5 & ~1) + (0 + 1) * 2 + 1 = 7)
      */
     uint8_t huff_src[] = {
         0x28, 0x04, 0x00, 0x00, /* header: Huff8, size 4 */
-        0x02,                   /* tree size = (2+1)*2 = 6 bytes (offsets 4..9) */
-        0xC0, 0x00, 'A', 'B', 0x00,
+        0x01,                   /* tree size = (1+1)*2 = 4 bytes (offsets 4..7) */
+        0xC0, 'A', 'B',
         0x00, 0x00, 0x00, 0x60  /* 32-bit LE word 0x60000000 -> top bits 0,1,1,0 = A,B,B,A */
     };
     memset(out, 0, sizeof(out));

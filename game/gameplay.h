@@ -76,6 +76,7 @@ typedef struct GameState {
 } GameState;
 
 void game_state_init(GameState *gs);
+void game_state_sanitize(GameState *gs);
 void game_set_hooks(const GameEventHooks *hooks);
 
 /* Adoption & Care */

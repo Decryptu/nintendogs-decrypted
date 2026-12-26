@@ -98,15 +98,70 @@ def generate_solo_seed(seed: int, options: Optional[NintendogsOptions] = None) -
 
 # Optional Archipelago AutoWorld hook when loaded inside an Archipelago installation.
 try:
+    from BaseClasses import Item, ItemClassification, Location, Region  # type: ignore
     from worlds.AutoWorld import WebWorld, World  # type: ignore
 
     class NintendogsWeb(WebWorld):
         theme = "grass"
+
+    class NintendogsItem(Item):
+        game = GAME_NAME
+
+    class NintendogsLocation(Location):
+        game = GAME_NAME
 
     class NintendogsWorld(World):
         game = GAME_NAME
         web = NintendogsWeb()
         item_name_to_id = {name: data.code for name, data in ITEM_TABLE.items()}
         location_name_to_id = {name: data.code for name, data in LOCATION_TABLE.items()}
+
+        def _get_nintendogs_options(self) -> NintendogsOptions:
+            return NintendogsOptions()
+
+        def create_item(self, name: str) -> Item:
+            data = ITEM_TABLE[name]
+            cls = ItemClassification.filler
+            if data.kind == ItemKind.PROGRESSION:
+                cls = ItemClassification.progression
+            elif data.kind == ItemKind.USEFUL:
+                cls = ItemClassification.useful
+            elif data.kind == ItemKind.TRAP:
+                cls = ItemClassification.trap
+            return NintendogsItem(name, cls, data.code, self.player)
+
+        def create_regions(self) -> None:
+            opts = self._get_nintendogs_options()
+            menu = Region("Menu", self.player, self.multiworld)
+            for loc_name in build_active_locations(opts):
+                loc = NintendogsLocation(self.player, loc_name, LOCATION_TABLE[loc_name].code, menu)
+                menu.locations.append(loc)
+            self.multiworld.regions.append(menu)
+
+        def create_items(self) -> None:
+            opts = self._get_nintendogs_options()
+            locs = build_active_locations(opts)
+            pool = build_item_pool(opts, len(locs), self.random)
+            self.multiworld.itempool.extend(self.create_item(name) for name in pool)
+
+        def set_rules(self) -> None:
+            opts = self._get_nintendogs_options()
+            for loc_name in build_active_locations(opts):
+                loc = self.multiworld.get_location(loc_name, self.player)
+                loc.access_rule = lambda state, ln=loc_name: can_reach_location(
+                    ln, {n: state.count(n, self.player) for n in ITEM_TABLE}
+                )
+            self.multiworld.completion_condition[self.player] = lambda state: is_goal_reached(
+                opts, {n: state.count(n, self.player) for n in ITEM_TABLE}
+            )
+
+        def fill_slot_data(self) -> Dict[str, object]:
+            opts = self._get_nintendogs_options()
+            return {
+                "goal": opts.goal.value,
+                "required_trophies": opts.required_trophies,
+                "trainer_points_goal": opts.trainer_points_goal,
+                "edition": opts.edition,
+            }
 except ImportError:
     NintendogsWorld = None  # Standalone / pytest / Play Solo mode

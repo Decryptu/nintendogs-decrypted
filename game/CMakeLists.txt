@@ -19,3 +19,7 @@ target_link_libraries(nintendogs_game PUBLIC
     nintendogs_config
     nintendogs_nitro
 )
+
+if(UNIX AND NOT APPLE)
+    target_link_libraries(nintendogs_game PRIVATE m)
+endif()

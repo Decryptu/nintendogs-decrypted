@@ -102,7 +102,9 @@ static bool load_jncd_jncl_to_oam(Ds2dEngine *eng, const uint8_t *jncd, size_t j
     uint32_t o_oam   = rd_u32_le(jncd + 12u);
     uint32_t o_tiles = rd_u32_le(jncd + 16u);
     uint32_t sz_tile = rd_u32_le(jncd + 20u);
-    if (o_tiles + sz_tile > jncd_sz || o_ci + (size_t)ncells * 6u > jncd_sz) return false;
+    if ((size_t)o_tiles > jncd_sz || (size_t)sz_tile > jncd_sz - (size_t)o_tiles ||
+        (size_t)o_ci > jncd_sz || (size_t)ncells * 6u > jncd_sz - (size_t)o_ci ||
+        (size_t)o_oam > jncd_sz) return false;
 
     size_t copy_sz = (sz_tile < DS2D_VRAM_OBJ_SIZE) ? (size_t)sz_tile : (size_t)DS2D_VRAM_OBJ_SIZE;
     memcpy(eng->vram_obj, jncd + o_tiles, copy_sz);
@@ -281,7 +283,15 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
         if (narc_get_file_by_id(&narc, (uint32_t)jncd_idx, &fv_cd) &&
             narc_get_file_by_id(&narc, (uint32_t)jncl_idx, &fv_cl) &&
             fv_cd.data && fv_cl.data) {
-            have_oam = load_jncd_jncl_to_oam(eng, fv_cd.data, fv_cd.size, fv_cl.data, fv_cl.size);
+            size_t cd_sz = 0, cl_sz = 0;
+            bool cd_owned = false, cl_owned = false;
+            uint8_t *cd_buf = maybe_decompress(fv_cd.data, fv_cd.size, &cd_sz, &cd_owned);
+            uint8_t *cl_buf = maybe_decompress(fv_cl.data, fv_cl.size, &cl_sz, &cl_owned);
+            if (cd_buf && cl_buf) {
+                have_oam = load_jncd_jncl_to_oam(eng, cd_buf, cd_sz, cl_buf, cl_sz);
+            }
+            if (cd_owned) free(cd_buf);
+            if (cl_owned) free(cl_buf);
         }
     }
 
@@ -356,10 +366,21 @@ bool rom_load_nsbca_file(const char *nitrofs_path, NsbcaAnim *out_anim) {
     return ok;
 }
 
+static uint8_t *g_cached_sdat = NULL;
+static size_t g_cached_sdat_sz = 0;
+
+static const uint8_t *get_cached_sdat(size_t *out_sz) {
+    if (!g_cached_sdat) {
+        g_cached_sdat = read_nitrofs_file_alloc("/Audio/sound_data.sdat", &g_cached_sdat_sz);
+    }
+    if (out_sz) *out_sz = g_cached_sdat_sz;
+    return g_cached_sdat;
+}
+
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
                         int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate) {
     size_t sdat_sz = 0;
-    uint8_t *sdat = read_nitrofs_file_alloc("/Audio/sound_data.sdat", &sdat_sz);
+    const uint8_t *sdat = get_cached_sdat(&sdat_sz);
     if (!sdat) return false;
 
     bool ok = false;
@@ -372,15 +393,13 @@ bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
         ok = ds_swar_decode_sample(sdat + fe.offset, fe.size, sample_idx,
                                    out_pcm, out_sample_count, out_rate);
     }
-
-    free(sdat);
     return ok;
 }
 
 bool rom_load_sdat_sseq(uint32_t seq_idx, SseqPlayer *out_player) {
     if (!out_player) return false;
     size_t sdat_sz = 0;
-    uint8_t *sdat = read_nitrofs_file_alloc("/Audio/sound_data.sdat", &sdat_sz);
+    const uint8_t *sdat = get_cached_sdat(&sdat_sz);
     if (!sdat) return false;
 
     bool ok = false;
@@ -395,8 +414,6 @@ bool rom_load_sdat_sseq(uint32_t seq_idx, SseqPlayer *out_player) {
             sseq_player_load_sbnk_from_sdat(out_player, sdat, sdat_sz, seq_idx);
         }
     }
-
-    free(sdat);
     return ok;
 }
 

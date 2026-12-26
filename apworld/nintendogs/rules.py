@@ -71,7 +71,7 @@ def is_goal_reached(options: NintendogsOptions, items: Mapping[str, int]) -> boo
             and can_reach_location("Obedience Championship Gold", items)
         )
     if options.goal == GoalOption.TRAINER_POINTS:
-        target = min(TP_MILESTONES, key=lambda v: abs(v - options.trainer_points_goal))
+        target = next((v for v in TP_MILESTONES if v >= options.trainer_points_goal), TP_MILESTONES[-1])
         return can_reach_location(f"Trainer Points: {target}", items)
     if options.goal == GoalOption.TROPHY_HUNT:
         reachable_trophies = sum(

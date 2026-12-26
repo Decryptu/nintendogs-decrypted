@@ -95,6 +95,8 @@ bool ds_save_import_to_gamestate(const uint8_t *data, size_t size,
             if ((~crc) != stored_crc) return false;
         }
         memcpy(out_gs, data + 4u, sizeof(GameState));
+        if (out_gs->version != GAME_SAVE_VERSION) return false;
+        game_state_sanitize(out_gs);
         sum.cash_imported = out_gs->cash;
         sum.tp_imported = out_gs->trainer_points;
         snprintf(sum.trainer_name, sizeof(sum.trainer_name), "Trainer");
@@ -140,6 +142,7 @@ bool ds_save_import_to_gamestate(const uint8_t *data, size_t size,
         if (nlen >= 2u) {
             uint8_t breed = flash[base + 0x14u];
             if (breed >= 20u) breed = (uint8_t)(breed % 20u);
+            out_gs->unlocked_breeds_mask |= (1u << breed);
             int slot = game_adopt_puppy(out_gs, breed, dname);
             if (slot >= 0) {
                 snprintf(sum.dog_names[sum.dogs_imported], 16, "%s", dname);

@@ -1,11 +1,25 @@
 #!/usr/bin/env python3
 """Package clean distributable release artifacts (no Nintendo IP)."""
 
+from __future__ import annotations
+
+import argparse
+import platform
+import sys
 from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
+
+
+def default_platform_tag() -> str:
+    if sys.platform == "win32":
+        return "win64"
+    if sys.platform == "darwin":
+        arch = platform.machine().lower()
+        return "macos-arm64" if arch in ("arm64", "aarch64") else "macos-x64"
+    return "linux-x64"
 
 
 def build_apworld() -> Path:
@@ -36,11 +50,25 @@ def build_client_zip(build_dir: Path, zip_name: str) -> Path | None:
 
 
 def main() -> None:
-    apw = build_apworld()
-    print(f"Created {apw.relative_to(ROOT)} ({apw.stat().st_size} bytes)")
+    parser = argparse.ArgumentParser(description="Package clean release artifacts.")
+    parser.add_argument(
+        "--platform",
+        default=default_platform_tag(),
+        help="Target platform suffix (e.g. win64, linux-x64, macos-arm64)",
+    )
+    parser.add_argument(
+        "--no-apworld",
+        action="store_true",
+        help="Skip building nintendogs.apworld (useful on non-primary CI matrix jobs)",
+    )
+    args = parser.parse_args()
+
+    if not args.no_apworld:
+        apw = build_apworld()
+        print(f"Created {apw.relative_to(ROOT)} ({apw.stat().st_size} bytes)")
     for bdir, name in [
-        (ROOT / "build", "nintendogs-decrypted-vanilla-win64.zip"),
-        (ROOT / "build-ap", "nintendogs-decrypted-ap-win64.zip"),
+        (ROOT / "build", f"nintendogs-decrypted-vanilla-{args.platform}.zip"),
+        (ROOT / "build-ap", f"nintendogs-decrypted-ap-{args.platform}.zip"),
     ]:
         z = build_client_zip(bdir, name)
         if z:

@@ -7,6 +7,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
 #endif
 
 /* DS ARM9 tick clock = 33,513,982 Hz / 64 = 523,655.96875 Hz */
@@ -140,15 +142,17 @@ void OS_InitMutex(OSMutex *mutex) {
     if (!mutex) {
         return;
     }
-    mutex->lock_count = 0;
+    memset(mutex, 0, sizeof(*mutex));
 #ifdef _WIN32
-    CRITICAL_SECTION *cs = (CRITICAL_SECTION *)malloc(sizeof(CRITICAL_SECTION));
-    if (cs) {
-        InitializeCriticalSection(cs);
-    }
-    mutex->native_lock = cs;
+    InitializeCriticalSection((CRITICAL_SECTION *)mutex->lock_storage);
+    mutex->lock_init = TRUE;
 #else
-    mutex->native_lock = NULL;
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init((pthread_mutex_t *)mutex->lock_storage, &attr);
+    pthread_mutexattr_destroy(&attr);
+    mutex->lock_init = TRUE;
 #endif
 }
 
@@ -156,11 +160,13 @@ void OS_LockMutex(OSMutex *mutex) {
     if (!mutex) {
         return;
     }
+    if (mutex->lock_init) {
 #ifdef _WIN32
-    if (mutex->native_lock) {
-        EnterCriticalSection((CRITICAL_SECTION *)mutex->native_lock);
-    }
+        EnterCriticalSection((CRITICAL_SECTION *)mutex->lock_storage);
+#else
+        pthread_mutex_lock((pthread_mutex_t *)mutex->lock_storage);
 #endif
+    }
     mutex->lock_count++;
 }
 
@@ -171,24 +177,30 @@ void OS_UnlockMutex(OSMutex *mutex) {
     if (mutex->lock_count > 0) {
         mutex->lock_count--;
     }
+    if (mutex->lock_init) {
 #ifdef _WIN32
-    if (mutex->native_lock) {
-        LeaveCriticalSection((CRITICAL_SECTION *)mutex->native_lock);
-    }
+        LeaveCriticalSection((CRITICAL_SECTION *)mutex->lock_storage);
+#else
+        pthread_mutex_unlock((pthread_mutex_t *)mutex->lock_storage);
 #endif
+    }
 }
 
 BOOL OS_TryLockMutex(OSMutex *mutex) {
     if (!mutex) {
         return FALSE;
     }
+    if (mutex->lock_init) {
 #ifdef _WIN32
-    if (mutex->native_lock) {
-        if (!TryEnterCriticalSection((CRITICAL_SECTION *)mutex->native_lock)) {
+        if (!TryEnterCriticalSection((CRITICAL_SECTION *)mutex->lock_storage)) {
             return FALSE;
         }
-    }
+#else
+        if (pthread_mutex_trylock((pthread_mutex_t *)mutex->lock_storage) != 0) {
+            return FALSE;
+        }
 #endif
+    }
     mutex->lock_count++;
     return TRUE;
 }

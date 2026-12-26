@@ -14,3 +14,8 @@ target_link_libraries(nintendogs_audio PUBLIC
 if(UNIX AND NOT APPLE)
     target_link_libraries(nintendogs_audio PUBLIC m)
 endif()
+
+if(UNIX)
+    find_package(Threads REQUIRED)
+    target_link_libraries(nintendogs_audio PUBLIC Threads::Threads)
+endif()

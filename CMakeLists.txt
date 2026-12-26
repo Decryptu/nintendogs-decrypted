@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
 project(NintendogsDecrypted
-    VERSION 0.1.0
+    VERSION 0.2.0
     LANGUAGES C CXX
 )
 
@@ -23,6 +23,9 @@ option(NINTENDOGS_BUILD_TESTS "Build host unit tests" ON)
 add_library(nintendogs_config INTERFACE)
 target_include_directories(nintendogs_config INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_compile_definitions(nintendogs_config INTERFACE
+    NINTENDOGS_VERSION="${PROJECT_VERSION}"
 )
 
 if(NINTENDOGS_AP)

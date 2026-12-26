@@ -57,6 +57,8 @@ typedef struct Ds3dContext {
     int pos_sp;
 
     Ds3dMat4 tex_mtx;
+    Ds3dMat4 mvp_mtx;
+    bool mvp_dirty;
 
     /* Widescreen override: when aspect_override > 0 (e.g. 16.0f/9.0f),
      * horizontal projection scale is widened relative to native DS 4:3. */
@@ -100,6 +102,7 @@ typedef struct Ds3dContext {
     GXBegin prim_type;
     Ds3dVertex prim_buf[4];
     int prim_count;
+    int strip_parity;
 
     /* Submitted triangles for current frame */
     Ds3dTriangle triangles[DS3D_MAX_TRIANGLES];

@@ -9,11 +9,27 @@ const SHOP_MILESTONES = [
   "Gourmet Food Restock", "First Interior Renovation", "VIP Kennel Member"
 ];
 
+function clampInt(val, min, max, fallback) {
+  const n = parseInt(val, 10);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function yamlScalar(s) {
+  if (/[:#\[\]{},&*!?|>'\"%@`\n\r]/.test(s)) {
+    return JSON.stringify(s);
+  }
+  return s;
+}
+
 function buildYaml() {
-  const name = document.getElementById("slotName").value.trim() || "Trainer1";
+  const rawName = document.getElementById("slotName").value.trim() || "Trainer1";
+  const name = yamlScalar(rawName);
   const edition = document.getElementById("edition").value;
   const goal = document.getElementById("goal").value;
-  const trap = document.getElementById("trapChance").value;
+  const trophies = clampInt(document.getElementById("requiredTrophies").value, 3, 15, 10);
+  const tpGoal = clampInt(document.getElementById("trainerPointsGoal").value, 2000, 20000, 14000);
+  const trap = clampInt(document.getElementById("trapChance").value, 0, 50, 10);
   const walk = document.getElementById("walkBoxes").checked;
   const tricks = document.getElementById("trickMastery").checked;
 
@@ -24,8 +40,8 @@ requires:
 
 Nintendogs:
   goal: ${goal}
-  required_trophies: 10
-  trainer_points_goal: 14000
+  required_trophies: ${trophies}
+  trainer_points_goal: ${tpGoal}
   include_walk_boxes: ${walk}
   include_trick_mastery: ${tricks}
   trap_chance: ${trap}
@@ -78,15 +94,20 @@ function renderTracker() {
   }
 }
 
-document.querySelectorAll("#slotName,#edition,#goal,#trapChance,#walkBoxes,#trickMastery")
-  .forEach(el => el.addEventListener("input", refreshYaml));
+document.querySelectorAll("#slotName,#edition,#goal,#requiredTrophies,#trainerPointsGoal,#trapChance,#walkBoxes,#trickMastery")
+  .forEach(el => {
+    el.addEventListener("input", refreshYaml);
+    el.addEventListener("change", refreshYaml);
+  });
 
 document.getElementById("downloadYaml").addEventListener("click", () => {
   const blob = new Blob([buildYaml()], { type: "text/yaml" });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = "Nintendogs.yaml";
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 document.querySelectorAll(".pill[data-item]").forEach(btn => {

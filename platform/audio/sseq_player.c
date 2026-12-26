@@ -5,6 +5,45 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void sseq_lock_init(SseqPlayer *p) {
+    InitializeCriticalSection((CRITICAL_SECTION *)p->lock_storage);
+    p->lock_init = true;
+}
+static void sseq_lock_destroy(SseqPlayer *p) {
+    if (p->lock_init) {
+        DeleteCriticalSection((CRITICAL_SECTION *)p->lock_storage);
+        p->lock_init = false;
+    }
+}
+static void sseq_lock(SseqPlayer *p) {
+    if (p->lock_init) EnterCriticalSection((CRITICAL_SECTION *)p->lock_storage);
+}
+static void sseq_unlock(SseqPlayer *p) {
+    if (p->lock_init) LeaveCriticalSection((CRITICAL_SECTION *)p->lock_storage);
+}
+#else
+#include <pthread.h>
+static void sseq_lock_init(SseqPlayer *p) {
+    pthread_mutex_init((pthread_mutex_t *)p->lock_storage, NULL);
+    p->lock_init = true;
+}
+static void sseq_lock_destroy(SseqPlayer *p) {
+    if (p->lock_init) {
+        pthread_mutex_destroy((pthread_mutex_t *)p->lock_storage);
+        p->lock_init = false;
+    }
+}
+static void sseq_lock(SseqPlayer *p) {
+    if (p->lock_init) pthread_mutex_lock((pthread_mutex_t *)p->lock_storage);
+}
+static void sseq_unlock(SseqPlayer *p) {
+    if (p->lock_init) pthread_mutex_unlock((pthread_mutex_t *)p->lock_storage);
+}
+#endif
+
 static uint32_t rd_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -45,12 +84,21 @@ void sseq_player_init(SseqPlayer *p, uint32_t sample_rate) {
     memset(p, 0, sizeof(*p));
     p->sample_rate = sample_rate ? sample_rate : 32728u;
     update_tempo(p, 112u);
+    sseq_lock_init(p);
 }
 
 void sseq_player_shutdown(SseqPlayer *p) {
     if (!p) return;
+    sseq_lock(p);
+    p->playing = false;
     free(p->data);
+    p->data = NULL;
+    p->data_size = 0;
     free_instruments(p);
+    memset(p->voices, 0, sizeof(p->voices));
+    memset(p->tracks, 0, sizeof(p->tracks));
+    sseq_unlock(p);
+    sseq_lock_destroy(p);
     memset(p, 0, sizeof(*p));
 }
 
@@ -64,10 +112,13 @@ bool sseq_player_load(SseqPlayer *p, const uint8_t *sseq_buf, size_t size) {
     size_t seq_len = size - data_off;
     if (seq_len == 0u) return false;
 
+    uint8_t *new_data = (uint8_t *)malloc(seq_len);
+    if (!new_data) return false;
+    memcpy(new_data, sseq_buf + data_off, seq_len);
+
+    sseq_lock(p);
     free(p->data);
-    p->data = (uint8_t *)malloc(seq_len);
-    if (!p->data) return false;
-    memcpy(p->data, sseq_buf + data_off, seq_len);
+    p->data = new_data;
     p->data_size = seq_len;
     p->tick_accum = 0.0;
     p->playing = true;
@@ -79,12 +130,15 @@ bool sseq_player_load(SseqPlayer *p, const uint8_t *sseq_buf, size_t size) {
     p->tracks[0].volume = 110u;
     p->tracks[0].pan = 64u;
     update_tempo(p, 112u);
+    sseq_unlock(p);
     return true;
 }
 
 uint32_t sseq_player_load_sbnk_from_sdat(SseqPlayer *p, const uint8_t *sdat, size_t sdat_size,
                                          uint32_t seq_idx) {
     if (!p || !sdat || sdat_size < 64u) return 0u;
+    sseq_lock(p);
+    memset(p->voices, 0, sizeof(p->voices));
     free_instruments(p);
 
     DsSdatInfo sinfo;
@@ -96,12 +150,14 @@ uint32_t sseq_player_load_sbnk_from_sdat(SseqPlayer *p, const uint8_t *sdat, siz
         !ds_sdat_get_seq_bank_id(sdat, sdat_size, &sinfo, seq_idx, &bank_id) ||
         !ds_sdat_get_bank_info(sdat, sdat_size, &sinfo, bank_id, &sbnk_fat_id, swar_ids) ||
         !ds_sdat_get_fat_entry(sdat, sdat_size, &sinfo, sbnk_fat_id, &sbnk_fe)) {
+        sseq_unlock(p);
         return 0u;
     }
 
     const uint8_t *sbnk = sdat + sbnk_fe.offset;
     size_t sbnk_sz = sbnk_fe.size;
     if (sbnk_sz < 64u || memcmp(sbnk, "SBNK", 4) != 0 || memcmp(sbnk + 16, "DATA", 4) != 0) {
+        sseq_unlock(p);
         return 0u;
     }
 
@@ -160,11 +216,15 @@ uint32_t sseq_player_load_sbnk_from_sdat(SseqPlayer *p, const uint8_t *sdat, siz
     }
 
     p->instruments_loaded = loaded;
+    sseq_unlock(p);
     return loaded;
 }
 
 void sseq_player_set_muted(SseqPlayer *p, bool muted) {
-    if (p) p->muted = muted;
+    if (!p) return;
+    sseq_lock(p);
+    p->muted = muted;
+    sseq_unlock(p);
 }
 
 static void trigger_note(SseqPlayer *p, const SseqTrack *tr, uint8_t midi_note,
@@ -261,21 +321,66 @@ static void step_track_tick(SseqPlayer *p, int tid) {
                                   ((uint32_t)p->data[tr->pos + 1] << 8) |
                                   ((uint32_t)p->data[tr->pos + 2] << 16);
                 tr->pos += 3u;
-                if (cmd == 0x94u && target < p->data_size) {
-                    tr->pos = target;
-                    break;
+                if (target < p->data_size) {
+                    if (cmd == 0x95u) {
+                        if (tr->call_sp < 4u) {
+                            tr->call_stack[tr->call_sp++] = tr->pos;
+                            tr->pos = target;
+                        }
+                    } else {
+                        tr->pos = target;
+                        break;
+                    }
                 }
             } else {
                 tr->pos = p->data_size;
             }
+        } else if (cmd == 0xA0u) { /* RANDOM: sub-opcode + s16 min + s16 max */
+            if (tr->pos + 5u <= p->data_size) tr->pos += 5u;
+            else tr->pos = p->data_size;
+        } else if (cmd == 0xA1u) { /* FROM_VAR: sub-opcode + var_id */
+            if (tr->pos + 2u <= p->data_size) tr->pos += 2u;
+            else tr->pos = p->data_size;
+        } else if (cmd == 0xA2u) { /* IF (0-byte prefix) */
+            /* Next command is conditional; continue */
+        } else if (cmd >= 0xB0u && cmd <= 0xBDu) { /* Variable ops: u8 var + s16 val */
+            if (tr->pos + 3u <= p->data_size) tr->pos += 3u;
+            else tr->pos = p->data_size;
         } else if (cmd == 0xC0u) { /* PAN */
             if (tr->pos < p->data_size) tr->pan = p->data[tr->pos++] & 0x7Fu;
         } else if (cmd == 0xC1u) { /* VOLUME */
             if (tr->pos < p->data_size) tr->volume = p->data[tr->pos++] & 0x7Fu;
+        } else if (cmd == 0xD4u) { /* LOOP START (u8 count) */
+            if (tr->pos < p->data_size) {
+                uint8_t cnt = p->data[tr->pos++];
+                if (tr->loop_sp < 4u) {
+                    tr->loop_pos[tr->loop_sp] = tr->pos;
+                    tr->loop_cnt[tr->loop_sp] = cnt;
+                    tr->loop_sp++;
+                }
+            }
         } else if (cmd == 0xE1u) { /* TEMPO (u16) */
             if (tr->pos + 2u <= p->data_size) {
                 update_tempo(p, rd_u16(p->data + tr->pos));
                 tr->pos += 2u;
+            }
+        } else if (cmd == 0xFCu) { /* LOOP END (0-byte) */
+            if (tr->loop_sp > 0u) {
+                uint8_t idx = (uint8_t)(tr->loop_sp - 1u);
+                if (tr->loop_cnt[idx] == 0u) {
+                    /* Infinite loop */
+                    tr->pos = tr->loop_pos[idx];
+                    break;
+                } else if (tr->loop_cnt[idx] > 1u) {
+                    tr->loop_cnt[idx]--;
+                    tr->pos = tr->loop_pos[idx];
+                } else {
+                    tr->loop_sp--;
+                }
+            }
+        } else if (cmd == 0xFDu) { /* RETURN (0-byte) */
+            if (tr->call_sp > 0u) {
+                tr->pos = tr->call_stack[--tr->call_sp];
             }
         } else if (cmd == 0xFEu) { /* TRACK ALLOC (u16) */
             if (tr->pos + 2u <= p->data_size) tr->pos += 2u;
@@ -283,6 +388,8 @@ static void step_track_tick(SseqPlayer *p, int tid) {
             if (tid == 0) {
                 tr->pos = 0u;
                 tr->wait_ticks = 24;
+                tr->call_sp = 0u;
+                tr->loop_sp = 0u;
             } else {
                 tr->active = false;
             }
@@ -301,7 +408,12 @@ static void step_track_tick(SseqPlayer *p, int tid) {
 }
 
 void sseq_player_mix_additive(SseqPlayer *p, int16_t *io_stereo, size_t frame_count) {
-    if (!p || !io_stereo || !p->playing || p->muted || frame_count == 0u) return;
+    if (!p || !io_stereo || frame_count == 0u) return;
+    sseq_lock(p);
+    if (!p->playing || p->muted) {
+        sseq_unlock(p);
+        return;
+    }
 
     for (size_t f = 0; f < frame_count; ++f) {
         p->tick_accum += 1.0;
@@ -327,9 +439,10 @@ void sseq_player_mix_additive(SseqPlayer *p, int16_t *io_stereo, size_t frame_co
                 uint32_t idx = (uint32_t)v->sample_pos;
                 if (idx >= inst->sample_count) {
                     if (inst->loop && inst->sample_count > inst->loop_start) {
-                        uint32_t loop_len = inst->sample_count - inst->loop_start;
-                        v->sample_pos = (double)inst->loop_start +
-                                        fmod(v->sample_pos - (double)inst->loop_start, (double)loop_len);
+                        double loop_len = (double)(inst->sample_count - inst->loop_start);
+                        double rel = v->sample_pos - (double)inst->loop_start;
+                        while (rel >= loop_len) rel -= loop_len;
+                        v->sample_pos = (double)inst->loop_start + rel;
                         idx = (uint32_t)v->sample_pos;
                     } else {
                         v->active = false;
@@ -362,4 +475,5 @@ void sseq_player_mix_additive(SseqPlayer *p, int16_t *io_stereo, size_t frame_co
         io_stereo[f * 2 + 0] = (int16_t)l;
         io_stereo[f * 2 + 1] = (int16_t)r;
     }
+    sseq_unlock(p);
 }

@@ -23,9 +23,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev libx11-dev
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
 
       - name: Configure & Build Vanilla
         run: |
@@ -40,7 +53,13 @@ jobs:
           ctest --test-dir build-ap --output-on-failure
 
       - name: Package clean artifacts
-        run: python3 tools/package_release.py || python tools/package_release.py
+        shell: bash
+        run: |
+          EXTRA=""
+          if [ "${{ matrix.plat }}" != "linux-x64" ]; then
+            EXTRA="--no-apworld"
+          fi
+          python tools/package_release.py --platform "${{ matrix.plat }}" $EXTRA
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2

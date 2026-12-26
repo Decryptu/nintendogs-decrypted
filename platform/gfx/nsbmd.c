@@ -922,9 +922,9 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     size_t tex0_size = 0;
     for (uint16_t i = 0; i < num_blocks; ++i) {
         uint32_t off = rd_u32(buf + 16u + (size_t)i * 4u);
-        if (off + 8u > size) return false;
+        if ((size_t)off > size || size - (size_t)off < 8u) return false;
         uint32_t bsz = rd_u32(buf + off + 4u);
-        if (off + bsz > size) return false;
+        if ((size_t)bsz > size - (size_t)off) return false;
         if (memcmp(buf + off, "MDL0", 4) == 0) {
             mdl0 = buf + off;
             mdl0_size = bsz;
@@ -941,14 +941,18 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
 
     /* Parse model dictionary at mdl0 + 8 */
     NitroDict model_dict;
-    if (!parse_nitro_dict(mdl0 + 8u, mdl0_size - 8u, &model_dict) || model_dict.count == 0) {
+    if (!parse_nitro_dict(mdl0 + 8u, mdl0_size - 8u, &model_dict) || model_dict.count == 0 || model_dict.entry_size < 4u) {
+        nsbmd_free(out);
         return false;
     }
     memcpy(out->name, model_dict.name_entries, 16);
     out->name[16] = '\0';
 
     uint32_t model_off = rd_u32(model_dict.data_entries);
-    if (model_off + 64u > mdl0_size) return false;
+    if ((size_t)model_off > mdl0_size || mdl0_size - (size_t)model_off < 64u) {
+        nsbmd_free(out);
+        return false;
+    }
     const uint8_t *mbase = mdl0 + model_off;
     size_t mrem = mdl0_size - model_off;
 
@@ -957,17 +961,24 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     float pos_scale = (pos_scale_fx > 0) ? ((float)pos_scale_fx / 4096.0f) : 1.0f;
     out->pos_scale = pos_scale;
 
-    if (shp_off + 16u > mrem) return false;
+    if ((size_t)shp_off > mrem || mrem - (size_t)shp_off < 16u) {
+        nsbmd_free(out);
+        return false;
+    }
     const uint8_t *shp_set = mbase + shp_off;
     size_t shp_rem = mrem - shp_off;
 
     NitroDict shp_dict;
-    if (!parse_nitro_dict(shp_set, shp_rem, &shp_dict) || shp_dict.count == 0) {
+    if (!parse_nitro_dict(shp_set, shp_rem, &shp_dict) || shp_dict.count == 0 || shp_dict.entry_size < 4u) {
+        nsbmd_free(out);
         return false;
     }
 
     out->submeshes = (NsbmdSubmesh *)calloc(shp_dict.count, sizeof(NsbmdSubmesh));
-    if (!out->submeshes) return false;
+    if (!out->submeshes) {
+        nsbmd_free(out);
+        return false;
+    }
     out->submesh_count = shp_dict.count;
 
     uint32_t sbc_off = rd_u32(mbase + 4u);
@@ -983,11 +994,12 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         sm->texture_index = (out->texture_count > 0) ? (int)(si % out->texture_count) : -1;
         sm->first_vertex = out->vertex_count;
 
-        if (entry_off + 20u > shp_rem) continue;
+        if ((size_t)entry_off > shp_rem || shp_rem - (size_t)entry_off < 20u) continue;
         const uint8_t *shpd = shp_set + entry_off;
         uint32_t ofs_dl = rd_u32(shpd + 8u);
         uint32_t size_dl = rd_u32(shpd + 12u);
-        if (entry_off + ofs_dl + size_dl > shp_rem) continue;
+        size_t rem_from_entry = shp_rem - (size_t)entry_off;
+        if ((size_t)ofs_dl > rem_from_entry || (size_t)size_dl > rem_from_entry - (size_t)ofs_dl) continue;
 
         parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale, bone_stack);
         sm->vertex_count = out->vertex_count - sm->first_vertex;
@@ -995,7 +1007,11 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
 
     bind_materials_via_sbc(mbase, mrem, sbc_off, mat_off, out);
 
-    return out->vertex_count > 0u;
+    if (out->vertex_count == 0u) {
+        nsbmd_free(out);
+        return false;
+    }
+    return true;
 }
 
 void nsbmd_free(NsbmdModel *model) {
@@ -1005,6 +1021,10 @@ void nsbmd_free(NsbmdModel *model) {
     free(model->sbc_bytes);
     if (model->textures) {
         for (uint32_t i = 0; i < model->texture_count; ++i) {
+            if (model->textures[i].gl_tex_id != 0u) {
+                GLuint tid = (GLuint)model->textures[i].gl_tex_id;
+                glDeleteTextures(1, &tid);
+            }
             free(model->textures[i].rgba);
         }
         free(model->textures);

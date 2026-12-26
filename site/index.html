@@ -17,7 +17,7 @@
       <h2>1. Quick Setup Checklist</h2>
       <ul class="checklist">
         <li><label><input type="checkbox" /> Dump your legally owned Nintendogs DS cartridge (<code>.nds</code>)</label></li>
-        <li><label><input type="checkbox" /> Place the ROM in <code>assets/</code> (supports Dachshund, Chihuahua, Lab, Shiba, Dalmatian, Best Friends)</label></li>
+        <li><label><input type="checkbox" /> Place the ROM in <code>assets/nintendogs-dachshund-usa.nds</code> (or pass <code>--rom &lt;path&gt;</code>; supports Dachshund, Chihuahua, Lab, Shiba, Dalmatian, Best Friends)</label></li>
         <li><label><input type="checkbox" /> Launch <code>nintendogs_native</code> (Vanilla or Archipelago / Play Solo build)</label></li>
         <li><label><input type="checkbox" /> Optional: Configure 16:9 PiP layout, 60 FPS, and No-Mic Voice Command hotkeys</label></li>
       </ul>
@@ -44,6 +44,8 @@
             <option value="trophy_hunt">Trophy Collector</option>
           </select>
         </label>
+        <label>Required Trophies <input id="requiredTrophies" type="number" min="3" max="15" value="10" /></label>
+        <label>Trainer Points Goal <input id="trainerPointsGoal" type="number" min="2000" max="20000" step="1000" value="14000" /></label>
         <label>Trap Chance (%) <input id="trapChance" type="number" min="0" max="50" value="10" /></label>
         <label><input id="walkBoxes" type="checkbox" checked /> Include Walk Presents</label>
         <label><input id="trickMastery" type="checkbox" checked /> Include Trick Mastery</label>

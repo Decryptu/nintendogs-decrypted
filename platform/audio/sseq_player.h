@@ -31,6 +31,11 @@ typedef struct SseqTrack {
     uint8_t program;
     uint8_t volume;
     uint8_t pan;
+    size_t call_stack[4];
+    uint8_t call_sp;
+    size_t loop_pos[4];
+    uint8_t loop_cnt[4];
+    uint8_t loop_sp;
 } SseqTrack;
 
 typedef struct SseqVoice {
@@ -56,6 +61,8 @@ typedef struct SseqPlayer {
     double tick_accum;
     bool playing;
     bool muted;
+    bool lock_init;
+    uint64_t lock_storage[12];
     uint32_t notes_played;
     uint32_t instruments_loaded;
     SseqTrack tracks[SSEQ_MAX_TRACKS];

@@ -97,6 +97,8 @@ void G3_SwapBuffers(GXSortMode am, GXBufferMode zw) {
     ds3d_flush_software(c);
     if (c->fb_width == DS_SCREEN_WIDTH && c->fb_height == DS_SCREEN_HEIGHT) {
         ds2d_get_engine(0)->bg0_3d_rgba = c->color_buf;
+    } else {
+        ds2d_get_engine(0)->bg0_3d_rgba = NULL;
     }
 }
 

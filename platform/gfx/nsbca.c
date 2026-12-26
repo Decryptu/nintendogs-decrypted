@@ -117,9 +117,9 @@ bool nsbca_load_from_memory(const uint8_t *buf, size_t size, NsbcaAnim *out) {
     size_t jnt0_sz = 0;
     for (uint16_t i = 0; i < num_blocks; ++i) {
         uint32_t off = rd_u32(buf + 16u + (size_t)i * 4u);
-        if (off + 8u > size) return false;
+        if ((size_t)off > size || size - (size_t)off < 8u) return false;
         uint32_t bsz = rd_u32(buf + off + 4u);
-        if (off + bsz > size) return false;
+        if ((size_t)bsz > size - (size_t)off) return false;
         if (memcmp(buf + off, "JNT0", 4) == 0) {
             jnt0 = buf + off;
             jnt0_sz = bsz;
@@ -134,16 +134,16 @@ bool nsbca_load_from_memory(const uint8_t *buf, size_t size, NsbcaAnim *out) {
     if (drem < 12u) return false;
     uint8_t cnt = dict[1];
     uint16_t oe = rd_u16(dict + 6u);
-    if (cnt == 0u || (size_t)oe + 8u > drem) return false;
+    if (cnt == 0u || (size_t)oe > drem || drem - (size_t)oe < 8u) return false;
     uint16_t esz = rd_u16(dict + oe);
     uint32_t aoff = rd_u32(dict + oe + 4u);
     size_t name_off = (size_t)oe + 4u + (size_t)cnt * (size_t)esz;
-    if (name_off + 16u <= drem) {
+    if (name_off <= drem && drem - name_off >= 16u) {
         memcpy(out->name, dict + name_off, 16u);
         out->name[16] = '\0';
     }
 
-    if (aoff + 20u > jnt0_sz) return false;
+    if ((size_t)aoff > jnt0_sz || jnt0_sz - (size_t)aoff < 20u) return false;
     const uint8_t *ab = jnt0 + aoff;
     size_t arem = jnt0_sz - aoff;
     out->num_frames = rd_u16(ab + 4u);

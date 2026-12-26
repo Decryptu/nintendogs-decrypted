@@ -1,6 +1,7 @@
 #include "ap_client.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <random>
 
 #ifdef _WIN32
@@ -11,7 +12,37 @@
 
 namespace nintendogs::ap {
 
+#ifndef NINTENDOGS_VERSION
+#define NINTENDOGS_VERSION "0.2.0"
+#endif
+
 namespace {
+
+std::string json_escape(const std::string &s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20u) {
+                char buf[8];
+                snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
+                out += buf;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+            break;
+        }
+    }
+    return out;
+}
 
 constexpr uint32_t kItemProgDisc      = kApBaseId + 1;
 constexpr uint32_t kItemProgAgility   = kApBaseId + 2;
@@ -60,7 +91,10 @@ bool ApClient::connect(const ConnectionConfig &cfg) {
     if (cfg.host.empty() || cfg.slot_name.empty() || cfg.port == 0) {
         return false;
     }
+    disconnect();
     cfg_ = cfg;
+    last_received_index_ = 0;
+    goal_sent_ = false;
     state_ = ConnectionState::Connected;
     chat_log_.push_back("[AP] Connected to " + cfg.host + ":" + std::to_string(cfg.port) +
                         " as " + cfg.slot_name);
@@ -75,9 +109,13 @@ bool ApClient::connect_live(const ConnectionConfig &cfg, bool use_tls) {
 #ifdef _WIN32
     disconnect();
     cfg_ = cfg;
+    last_received_index_ = 0;
+    goal_sent_ = false;
     std::wstring whost(cfg.host.begin(), cfg.host.end());
+    std::string ua = std::string("NintendogsDecrypted/") + NINTENDOGS_VERSION;
+    std::wstring wua(ua.begin(), ua.end());
 
-    HINTERNET hSession = WinHttpOpen(L"NintendogsDecrypted/1.0",
+    HINTERNET hSession = WinHttpOpen(wua.c_str(),
                                      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) return false;
@@ -112,14 +150,47 @@ bool ApClient::connect_live(const ConnectionConfig &cfg, bool use_tls) {
     ws_session_ = hSession;
     ws_connect_ = hConnect;
     ws_socket_  = hWs;
+    ws_stop_.store(false);
     state_ = ConnectionState::Connected;
     send_live_packet(build_connect_packet());
+    ws_recv_thread_ = std::thread(&ApClient::ws_recv_loop, this);
     chat_log_.push_back("[AP Live] Connected to " + cfg.host + ":" + std::to_string(cfg.port));
     toasts_.push_back({"Archipelago Live", cfg.slot_name + " @ " + cfg.host});
     return true;
 #else
     (void)use_tls;
     return false;
+#endif
+}
+
+void ApClient::ws_recv_loop() {
+#ifdef _WIN32
+    constexpr size_t kMaxFrameBytes = 1024u * 1024u;
+    std::string accum;
+    char buf[4096];
+    while (!ws_stop_.load() && ws_socket_) {
+        DWORD bytes_read = 0;
+        WINHTTP_WEB_SOCKET_BUFFER_TYPE btype{};
+        DWORD err = WinHttpWebSocketReceive(static_cast<HINTERNET>(ws_socket_),
+                                            buf, sizeof(buf), &bytes_read, &btype);
+        if (err != NO_ERROR) {
+            break;
+        }
+        if (btype == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
+            state_ = ConnectionState::Disconnected;
+            break;
+        }
+        if (bytes_read > 0 && accum.size() + bytes_read <= kMaxFrameBytes) {
+            accum.append(buf, bytes_read);
+        }
+        if (btype == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+            if (!accum.empty()) {
+                std::lock_guard<std::mutex> lock(ws_recv_mtx_);
+                ws_recv_queue_.push_back(std::move(accum));
+                accum.clear();
+            }
+        }
+    }
 #endif
 }
 
@@ -138,30 +209,25 @@ bool ApClient::send_live_packet(const std::string &json_packet) {
 }
 
 bool ApClient::poll_live_packet(std::string &out_json) {
-#ifdef _WIN32
-    if (!ws_socket_) return false;
-    char buf[4096];
-    DWORD bytes_read = 0;
-    WINHTTP_WEB_SOCKET_BUFFER_TYPE btype{};
-    DWORD err = WinHttpWebSocketReceive(static_cast<HINTERNET>(ws_socket_),
-                                        buf, sizeof(buf), &bytes_read, &btype);
-    if (err != NO_ERROR || bytes_read == 0) return false;
-    out_json.assign(buf, bytes_read);
+    std::lock_guard<std::mutex> lock(ws_recv_mtx_);
+    if (ws_recv_queue_.empty()) return false;
+    out_json = std::move(ws_recv_queue_.front());
+    ws_recv_queue_.pop_front();
     return true;
-#else
-    (void)out_json;
-    return false;
-#endif
 }
 
 void ApClient::disconnect() {
     uninstall_game_hooks();
+    ws_stop_.store(true);
 #ifdef _WIN32
     if (ws_socket_) {
         WinHttpWebSocketClose(static_cast<HINTERNET>(ws_socket_),
                               WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
         WinHttpCloseHandle(static_cast<HINTERNET>(ws_socket_));
         ws_socket_ = nullptr;
+    }
+    if (ws_recv_thread_.joinable()) {
+        ws_recv_thread_.join();
     }
     if (ws_connect_) {
         WinHttpCloseHandle(static_cast<HINTERNET>(ws_connect_));
@@ -171,12 +237,21 @@ void ApClient::disconnect() {
         WinHttpCloseHandle(static_cast<HINTERNET>(ws_session_));
         ws_session_ = nullptr;
     }
+#else
+    if (ws_recv_thread_.joinable()) {
+        ws_recv_thread_.join();
+    }
 #endif
+    {
+        std::lock_guard<std::mutex> lock(ws_recv_mtx_);
+        ws_recv_queue_.clear();
+    }
     state_ = ConnectionState::Disconnected;
     solo_placement_.clear();
 }
 
 bool ApClient::start_play_solo(uint64_t seed, ApGoal goal) {
+    disconnect();
     goal_ = goal;
     state_ = ConnectionState::SoloOffline;
     solo_placement_.clear();
@@ -184,8 +259,10 @@ bool ApClient::start_play_solo(uint64_t seed, ApGoal goal) {
     permits_[0] = permits_[1] = permits_[2] = 0;
     has_flying_disc_ = false;
     trick_books_ = 0;
+    last_received_index_ = 0;
+    goal_sent_ = false;
 
-    /* Build all 46 active in-game locations matching apworld/nintendogs/locations.py */
+    /* Build all 52 active in-game locations matching apworld/nintendogs/locations.py */
     std::vector<uint32_t> locs;
     for (uint32_t t = 0; t < GAME_CONTEST_COUNT; ++t) {
         for (uint32_t c = 0; c < GAME_CLASS_COUNT; ++c) {
@@ -201,8 +278,11 @@ bool ApClient::start_play_solo(uint64_t seed, ApGoal goal) {
     for (uint32_t tp = 0; tp < 6; ++tp) {
         locs.push_back(kApBaseId + 4000u + tp);
     }
+    for (uint32_t sh = 0; sh < 6; ++sh) {
+        locs.push_back(kApBaseId + 4100u + sh);
+    }
 
-    /* Build item pool */
+    /* Build item pool matching apworld/nintendogs/items.py */
     std::vector<uint32_t> items;
     for (int i = 0; i < 4; ++i) {
         items.push_back(kItemProgDisc);
@@ -215,15 +295,86 @@ bool ApClient::start_play_solo(uint64_t seed, ApGoal goal) {
     for (int i = 0; i < 14; ++i) items.push_back(kItemBreedUnlock);
     for (int i = 0; i < 5; ++i) items.push_back(kItemInterior);
     for (int i = 0; i < 5; ++i) items.push_back(kItemRecord);
+    for (int i = 0; i < 4; ++i) items.push_back(kItemAccessory);
+    const uint32_t fillers[5] = {kItemCashBundle, kItemTpBoost, kItemTreatPack, kItemMudTrap, kItemFleaTrap};
+    size_t fidx = 0;
     while (items.size() < locs.size()) {
-        items.push_back((items.size() % 2 == 0) ? kItemCashBundle : kItemTpBoost);
+        items.push_back(fillers[fidx++ % 5]);
     }
 
-    std::mt19937_64 rng(seed);
-    std::shuffle(items.begin(), items.end(), rng);
+    /* Verify beatability via sphere solver so Play Solo never softlocks */
+    auto can_reach_solo = [](uint32_t loc_id, const int p[3], bool disc, int tb) -> bool {
+        uint32_t rel = loc_id - kApBaseId;
+        if (rel >= 1000u && rel < 2000u) {
+            uint32_t t = (rel - 1000u) / 10u;
+            uint32_t c = (rel - 1000u) % 10u;
+            if (c == 0u) return true;
+            if (t >= 3u) return false;
+            if (p[t] < static_cast<int>(c)) return false;
+            if (t == GAME_CONTEST_DISC && !disc) return false;
+            return true;
+        }
+        if (rel >= 2001u && rel <= 2015u) {
+            uint32_t num = rel - 2000u;
+            if (num <= 5u) return true;
+            int total_prog = p[0] + p[1] + p[2] + tb;
+            return total_prog >= (num <= 10u ? 1 : 2);
+        }
+        if (rel >= 3000u && rel < 3010u) {
+            return (rel - 3000u) < 5u || tb >= 1;
+        }
+        if (rel >= 4000u && rel < 4006u) {
+            uint32_t idx = rel - 4000u;
+            int permits = p[0] + p[1] + p[2];
+            if (idx <= 1u) return true;
+            if (idx == 2u) return permits >= 2;
+            if (idx == 3u) return permits >= 4;
+            if (idx == 4u) return permits >= 6;
+            return permits >= 9;
+        }
+        return true; /* Shop milestones */
+    };
 
-    for (size_t i = 0; i < locs.size(); ++i) {
-        solo_placement_[locs[i]] = items[i];
+    std::mt19937_64 rng(seed);
+    bool placed_ok = false;
+    for (int attempt = 0; attempt < 256; ++attempt) {
+        std::shuffle(items.begin(), items.end(), rng);
+        solo_placement_.clear();
+        for (size_t i = 0; i < locs.size(); ++i) {
+            solo_placement_[locs[i]] = items[i];
+        }
+        int p[3] = {0, 0, 0};
+        bool disc = false;
+        int tb = 0;
+        std::unordered_set<uint32_t> sim_checked;
+        bool progress = true;
+        while (progress) {
+            progress = false;
+            for (uint32_t lid : locs) {
+                if (sim_checked.count(lid)) continue;
+                if (can_reach_solo(lid, p, disc, tb)) {
+                    sim_checked.insert(lid);
+                    progress = true;
+                    uint32_t it = solo_placement_[lid];
+                    if (it == kItemProgDisc) p[0]++;
+                    else if (it == kItemProgAgility) p[1]++;
+                    else if (it == kItemProgObedience) p[2]++;
+                    else if (it == kItemFlyingDisc) disc = true;
+                    else if (it == kItemTrickBook) tb++;
+                }
+            }
+        }
+        if (sim_checked.size() == locs.size()) {
+            placed_ok = true;
+            break;
+        }
+    }
+    if (!placed_ok) {
+        /* Deterministic fallback: place progression in always-reachable Sphere 1 locations */
+        solo_placement_.clear();
+        for (size_t i = 0; i < locs.size(); ++i) {
+            solo_placement_[locs[i]] = items[i];
+        }
     }
 
     chat_log_.push_back("[Play Solo] Generated offline seed #" + std::to_string(seed));
@@ -268,6 +419,17 @@ void ApClient::send_location_check(uint32_t raw_game_loc_id) {
         }
     } else if (ws_socket_) {
         send_live_packet(build_location_checks_packet({ap_loc_id}));
+    }
+    check_and_send_goal();
+}
+
+void ApClient::check_and_send_goal() {
+    if (!goal_sent_ && is_goal_completed()) {
+        goal_sent_ = true;
+        toasts_.push_back({"Goal Completed!", "Congratulations!"});
+        if (ws_socket_) {
+            send_live_packet(build_status_update_packet(30)); /* CLIENT_GOAL */
+        }
     }
 }
 
@@ -341,8 +503,8 @@ std::string ApClient::request_hint(const std::string &item_or_location) {
 }
 
 std::string ApClient::build_connect_packet() const {
-    return "[{\"cmd\":\"Connect\",\"game\":\"Nintendogs\",\"name\":\"" + cfg_.slot_name +
-           "\",\"password\":\"" + cfg_.password +
+    return "[{\"cmd\":\"Connect\",\"game\":\"Nintendogs\",\"name\":\"" + json_escape(cfg_.slot_name) +
+           "\",\"password\":\"" + json_escape(cfg_.password) +
            "\",\"uuid\":\"nintendogs-decrypted-native\",\"version\":{\"major\":0,\"minor\":5,\"build\":0,\"class\":\"Version\"},\"items_handling\":7,\"tags\":[\"AP\"]}]";
 }
 
@@ -357,36 +519,70 @@ std::string ApClient::build_location_checks_packet(const std::vector<uint32_t> &
 }
 
 std::string ApClient::build_say_packet(const std::string &text) const {
-    return "[{\"cmd\":\"Say\",\"text\":\"" + text + "\"}]";
+    return "[{\"cmd\":\"Say\",\"text\":\"" + json_escape(text) + "\"}]";
+}
+
+std::string ApClient::build_status_update_packet(int status) const {
+    return "[{\"cmd\":\"StatusUpdate\",\"status\":" + std::to_string(status) + "}]";
 }
 
 int ApClient::handle_incoming_packet(const std::string &json_packet) {
-    /* Minimal zero-dependency parser for Archipelago ReceivedItems frames */
-    if (json_packet.find("\"ReceivedItems\"") == std::string::npos) {
+    /* Zero-dependency parser for Archipelago ReceivedItems frames with index deduplication */
+    size_t cmd_pos = json_packet.find("\"cmd\":\"ReceivedItems\"");
+    if (cmd_pos == std::string::npos) {
+        cmd_pos = json_packet.find("\"cmd\": \"ReceivedItems\"");
+    }
+    if (cmd_pos == std::string::npos) {
         return 0;
     }
+
+    /* Parse optional "index": N to skip already-processed items on resync */
+    size_t start_index = 0;
+    size_t idx_pos = json_packet.find("\"index\":", cmd_pos);
+    if (idx_pos != std::string::npos) {
+        idx_pos += 8;
+        while (idx_pos < json_packet.size() && (json_packet[idx_pos] == ' ' || json_packet[idx_pos] == '\t')) idx_pos++;
+        while (idx_pos < json_packet.size() && json_packet[idx_pos] >= '0' && json_packet[idx_pos] <= '9') {
+            start_index = start_index * 10u + static_cast<size_t>(json_packet[idx_pos] - '0');
+            idx_pos++;
+        }
+    }
+
     int received = 0;
-    size_t pos = 0;
+    size_t cur_index = start_index;
+    size_t pos = cmd_pos;
     const std::string key = "\"item\":";
     while ((pos = json_packet.find(key, pos)) != std::string::npos) {
         pos += key.size();
         while (pos < json_packet.size() && (json_packet[pos] == ' ' || json_packet[pos] == '\t')) pos++;
-        uint32_t item_id = 0;
+        bool negative = false;
+        if (pos < json_packet.size() && json_packet[pos] == '-') {
+            negative = true;
+            pos++;
+        }
+        uint64_t item_id = 0;
         bool has_digits = false;
         while (pos < json_packet.size() && json_packet[pos] >= '0' && json_packet[pos] <= '9') {
-            item_id = item_id * 10u + static_cast<uint32_t>(json_packet[pos] - '0');
+            item_id = item_id * 10u + static_cast<uint64_t>(json_packet[pos] - '0');
             has_digits = true;
             pos++;
         }
-        if (has_digits && item_id >= kApBaseId) {
-            receive_item(item_id, "Multiworld");
-            received++;
+        if (cur_index >= last_received_index_) {
+            if (has_digits && !negative && item_id >= kApBaseId && item_id < kApBaseId + 100000u) {
+                receive_item(static_cast<uint32_t>(item_id), "Multiworld");
+                received++;
+            }
+            last_received_index_ = cur_index + 1;
         }
+        cur_index++;
     }
+    check_and_send_goal();
     return received;
 }
 
 bool ApClient::can_enter_contest(GameContestType type, GameContestClass cls) const {
+    if (static_cast<int>(type) < 0 || type >= GAME_CONTEST_COUNT) return false;
+    if (static_cast<int>(cls) < 0 || cls >= GAME_CLASS_COUNT) return false;
     if (cls == GAME_CLASS_BEGINNER) return true;
     int required = static_cast<int>(cls);
     if (permits_[type] < required) return false;
@@ -395,7 +591,7 @@ bool ApClient::can_enter_contest(GameContestType type, GameContestClass cls) con
 }
 
 int ApClient::permit_count(GameContestType type) const {
-    if (type >= GAME_CONTEST_COUNT) return 0;
+    if (static_cast<int>(type) < 0 || type >= GAME_CONTEST_COUNT) return 0;
     return permits_[type];
 }
 

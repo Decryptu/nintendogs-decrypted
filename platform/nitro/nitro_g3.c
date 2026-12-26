@@ -23,7 +23,7 @@ static Ds3dMat4 mtx44_to_ds3d(const MtxFx44 *m) {
     Ds3dMat4 r;
     for (int row = 0; row < 4; ++row) {
         for (int col = 0; col < 4; ++col) {
-            r.m[col * 4 + row] = fx32_to_f(m->m[row][col]);
+            r.m[row * 4 + col] = fx32_to_f(m->m[row][col]);
         }
     }
     return r;
@@ -60,12 +60,18 @@ void G3_PushMtx(void) {
 void G3_PopMtx(int num) {
     Ds3dContext *c = ds3d_get_context();
     if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
-        if (c->proj_sp > 0) c->proj_mtx = c->proj_stack[--c->proj_sp];
+        if (c->proj_sp > 0) {
+            c->proj_mtx = c->proj_stack[--c->proj_sp];
+            c->mvp_dirty = true;
+        }
     } else if (c->mtx_mode == GX_MTXMODE_POSITION || c->mtx_mode == GX_MTXMODE_POSITION_VECTOR) {
+        if (c->pos_sp <= 0 && num >= 0) return;
         c->pos_sp -= num;
         if (c->pos_sp < 0) c->pos_sp = 0;
+        if (c->pos_sp >= DS3D_MTX_STACK_SIZE) c->pos_sp = DS3D_MTX_STACK_SIZE - 1;
         c->pos_mtx = c->pos_stack[c->pos_sp];
         c->vec_mtx = c->vec_stack[c->pos_sp];
+        c->mvp_dirty = true;
     }
 }
 
@@ -82,6 +88,7 @@ void G3_RestoreMtx(int num) {
     if (num >= 0 && num < DS3D_MTX_STACK_SIZE) {
         c->pos_mtx = c->pos_stack[num];
         c->vec_mtx = c->vec_stack[num];
+        c->mvp_dirty = true;
     }
 }
 
@@ -90,13 +97,16 @@ void G3_Identity(void) {
     switch (c->mtx_mode) {
     case GX_MTXMODE_PROJECTION:
         ds3d_mat4_identity(&c->proj_mtx);
+        c->mvp_dirty = true;
         break;
     case GX_MTXMODE_POSITION:
         ds3d_mat4_identity(&c->pos_mtx);
+        c->mvp_dirty = true;
         break;
     case GX_MTXMODE_POSITION_VECTOR:
         ds3d_mat4_identity(&c->pos_mtx);
         ds3d_mat4_identity(&c->vec_mtx);
+        c->mvp_dirty = true;
         break;
     case GX_MTXMODE_TEXTURE:
         ds3d_mat4_identity(&c->tex_mtx);
@@ -110,11 +120,13 @@ void G3_LoadMtx44(const MtxFx44 *m) {
     Ds3dMat4 dm = mtx44_to_ds3d(m);
     if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
         c->proj_mtx = dm;
+        c->mvp_dirty = true;
     } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
         c->tex_mtx = dm;
     } else {
         c->pos_mtx = dm;
         if (c->mtx_mode == GX_MTXMODE_POSITION_VECTOR) c->vec_mtx = dm;
+        c->mvp_dirty = true;
     }
 }
 
@@ -124,11 +136,13 @@ void G3_LoadMtx43(const MtxFx43 *m) {
     Ds3dMat4 dm = mtx43_to_ds3d(m);
     if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
         c->proj_mtx = dm;
+        c->mvp_dirty = true;
     } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
         c->tex_mtx = dm;
     } else {
         c->pos_mtx = dm;
         if (c->mtx_mode == GX_MTXMODE_POSITION_VECTOR) c->vec_mtx = dm;
+        c->mvp_dirty = true;
     }
 }
 
@@ -138,6 +152,7 @@ void G3_MultMtx44(const MtxFx44 *m) {
     Ds3dMat4 dm = mtx44_to_ds3d(m);
     if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
         ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &dm);
+        c->mvp_dirty = true;
     } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
         ds3d_mat4_mul(&c->tex_mtx, &c->tex_mtx, &dm);
     } else {
@@ -145,6 +160,7 @@ void G3_MultMtx44(const MtxFx44 *m) {
         if (c->mtx_mode == GX_MTXMODE_POSITION_VECTOR) {
             ds3d_mat4_mul(&c->vec_mtx, &c->vec_mtx, &dm);
         }
+        c->mvp_dirty = true;
     }
 }
 
@@ -154,6 +170,7 @@ void G3_MultMtx43(const MtxFx43 *m) {
     Ds3dMat4 dm = mtx43_to_ds3d(m);
     if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
         ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &dm);
+        c->mvp_dirty = true;
     } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
         ds3d_mat4_mul(&c->tex_mtx, &c->tex_mtx, &dm);
     } else {
@@ -161,6 +178,7 @@ void G3_MultMtx43(const MtxFx43 *m) {
         if (c->mtx_mode == GX_MTXMODE_POSITION_VECTOR) {
             ds3d_mat4_mul(&c->vec_mtx, &c->vec_mtx, &dm);
         }
+        c->mvp_dirty = true;
     }
 }
 
@@ -171,8 +189,15 @@ void G3_Scale(fx32 x, fx32 y, fx32 z) {
     s.m[0] = fx32_to_f(x);
     s.m[5] = fx32_to_f(y);
     s.m[10] = fx32_to_f(z);
-    if (c->mtx_mode == GX_MTXMODE_PROJECTION) ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &s);
-    else ds3d_mat4_mul(&c->pos_mtx, &c->pos_mtx, &s);
+    if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
+        ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &s);
+        c->mvp_dirty = true;
+    } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
+        ds3d_mat4_mul(&c->tex_mtx, &c->tex_mtx, &s);
+    } else {
+        ds3d_mat4_mul(&c->pos_mtx, &c->pos_mtx, &s);
+        c->mvp_dirty = true;
+    }
 }
 
 void G3_Translate(fx32 x, fx32 y, fx32 z) {
@@ -182,8 +207,15 @@ void G3_Translate(fx32 x, fx32 y, fx32 z) {
     t.m[12] = fx32_to_f(x);
     t.m[13] = fx32_to_f(y);
     t.m[14] = fx32_to_f(z);
-    if (c->mtx_mode == GX_MTXMODE_PROJECTION) ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &t);
-    else ds3d_mat4_mul(&c->pos_mtx, &c->pos_mtx, &t);
+    if (c->mtx_mode == GX_MTXMODE_PROJECTION) {
+        ds3d_mat4_mul(&c->proj_mtx, &c->proj_mtx, &t);
+        c->mvp_dirty = true;
+    } else if (c->mtx_mode == GX_MTXMODE_TEXTURE) {
+        ds3d_mat4_mul(&c->tex_mtx, &c->tex_mtx, &t);
+    } else {
+        ds3d_mat4_mul(&c->pos_mtx, &c->pos_mtx, &t);
+        c->mvp_dirty = true;
+    }
 }
 
 void G3_PerspectiveW(fx32 fovySin, fx32 fovyCos, fx32 aspect, fx32 n, fx32 f, fx32 scaleW, BOOL draw) {
@@ -212,6 +244,7 @@ void G3_PerspectiveW(fx32 fovySin, fx32 fovyCos, fx32 aspect, fx32 n, fx32 f, fx
     if (draw) {
         c->mtx_mode = GX_MTXMODE_PROJECTION;
         c->proj_mtx = p;
+        c->mvp_dirty = true;
     }
 }
 
@@ -235,6 +268,7 @@ void G3_OrthoW(fx32 t, fx32 b, fx32 l, fx32 r, fx32 n, fx32 f, fx32 scaleW, BOOL
     if (draw) {
         c->mtx_mode = GX_MTXMODE_PROJECTION;
         c->proj_mtx = p;
+        c->mvp_dirty = true;
     }
 }
 
@@ -268,6 +302,7 @@ void G3_LookAt(const VecFx32 *camPos, const VecFx32 *camUp, const VecFx32 *targe
 
     Ds3dContext *c = ds3d_get_context();
     c->pos_mtx = m;
+    c->mvp_dirty = true;
     if (mtx) {
         mtx->m[0][0] = (fx32)(m.m[0] * 4096.0f);  mtx->m[0][1] = (fx32)(m.m[1] * 4096.0f);  mtx->m[0][2] = (fx32)(m.m[2] * 4096.0f);
         mtx->m[1][0] = (fx32)(m.m[4] * 4096.0f);  mtx->m[1][1] = (fx32)(m.m[5] * 4096.0f);  mtx->m[1][2] = (fx32)(m.m[6] * 4096.0f);
@@ -281,6 +316,7 @@ void G3_Begin(GXBegin primitive) {
     c->in_begin = true;
     c->prim_type = primitive;
     c->prim_count = 0;
+    c->strip_parity = 0;
 }
 
 void G3_End(void) {
@@ -308,11 +344,13 @@ void G3_Vtx(fx16 x, fx16 y, fx16 z) {
     Ds3dContext *c = ds3d_get_context();
     if (!c->in_begin) return;
 
-    Ds3dMat4 mvp;
-    ds3d_mat4_mul(&mvp, &c->proj_mtx, &c->pos_mtx);
+    if (c->mvp_dirty) {
+        ds3d_mat4_mul(&c->mvp_mtx, &c->proj_mtx, &c->pos_mtx);
+        c->mvp_dirty = false;
+    }
 
     float clip[4];
-    ds3d_mat4_mul_vec4(&mvp, fx16_to_f(x), fx16_to_f(y), fx16_to_f(z), 1.0f, clip);
+    ds3d_mat4_mul_vec4(&c->mvp_mtx, fx16_to_f(x), fx16_to_f(y), fx16_to_f(z), 1.0f, clip);
 
     Ds3dVertex v;
     v.x = clip[0]; v.y = clip[1]; v.z = clip[2]; v.w = clip[3];
@@ -337,12 +375,18 @@ void G3_Vtx(fx16 x, fx16 y, fx16 z) {
             c->prim_buf[c->prim_count++] = v;
             if (c->prim_count == 3) {
                 emit_triangle(c, &c->prim_buf[0], &c->prim_buf[1], &c->prim_buf[2]);
+                c->strip_parity = 1;
             }
         } else {
             c->prim_buf[0] = c->prim_buf[1];
             c->prim_buf[1] = c->prim_buf[2];
             c->prim_buf[2] = v;
-            emit_triangle(c, &c->prim_buf[0], &c->prim_buf[1], &c->prim_buf[2]);
+            if (c->strip_parity & 1) {
+                emit_triangle(c, &c->prim_buf[1], &c->prim_buf[0], &c->prim_buf[2]);
+            } else {
+                emit_triangle(c, &c->prim_buf[0], &c->prim_buf[1], &c->prim_buf[2]);
+            }
+            c->strip_parity ^= 1;
         }
     } else if (c->prim_type == GX_BEGIN_QUAD_STRIP) {
         if (c->prim_count < 4) {

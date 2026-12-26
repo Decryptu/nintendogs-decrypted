@@ -17,9 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev libx11-dev
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
 
       - name: Configure (AP=${{ matrix.ap }})
         run: cmake -S . -B build -G Ninja -DNINTENDOGS_AP=${{ matrix.ap }}

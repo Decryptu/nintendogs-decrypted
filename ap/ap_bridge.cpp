@@ -43,7 +43,7 @@ bool ap_bridge_connect_live(ApBridgeHandle *h, const char *host, uint16_t port,
 void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *ud), void *ud) {
     if (!h) return;
     std::string incoming;
-    if (h->client.poll_live_packet(incoming)) {
+    while (h->client.poll_live_packet(incoming)) {
         h->client.handle_incoming_packet(incoming);
     }
     nintendogs::ap::ToastNotification toast;

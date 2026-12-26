@@ -17,17 +17,28 @@ bool pc_prefs_load_ini(const char *path, PcRuntimePrefs *prefs) {
 
     char line[256];
     while (fgets(line, sizeof(line), fp)) {
-        char *eq = strchr(line, '=');
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '\n' || *p == '\r' || *p == '#' || *p == ';') continue;
+
+        char *eq = strchr(p, '=');
         if (!eq) continue;
         *eq = '\0';
-        const char *k = line;
+        char *k_end = eq;
+        while (k_end > p && (k_end[-1] == ' ' || k_end[-1] == '\t')) *--k_end = '\0';
+        const char *k = p;
         const char *v = eq + 1;
+        while (*v == ' ' || *v == '\t') v++;
         long iv = strtol(v, NULL, 10);
 
         if (strcmp(k, "aspect_mode") == 0) {
             if (iv >= 0 && iv <= 3) prefs->enh.aspect_mode = (PcAspectMode)iv;
         } else if (strcmp(k, "target_fps") == 0) {
             prefs->enh.target_fps = (iv <= 30) ? 30 : 60;
+        } else if (strcmp(k, "internal_res_scale") == 0) {
+            if (iv >= 1 && iv <= 4) prefs->enh.internal_res_scale = (int)iv;
+        } else if (strcmp(k, "hud_keep_4_3_safe_zone") == 0) {
+            prefs->enh.hud_keep_4_3_safe_zone = (iv != 0);
         } else if (strcmp(k, "layout") == 0) {
             if (iv >= 0 && iv <= 2) prefs->enh.compositor.layout = (PlatformScreenLayout)iv;
         } else if (strcmp(k, "pip_corner") == 0) {
@@ -35,6 +46,8 @@ bool pc_prefs_load_ini(const char *path, PcRuntimePrefs *prefs) {
         } else if (strcmp(k, "filter") == 0) {
             prefs->enh.compositor.filter = (iv == 0) ? DS_FILTER_NEAREST : DS_FILTER_LINEAR;
         } else if (strcmp(k, "rolling_save_backups") == 0) {
+            if (iv < 0) iv = 0;
+            if (iv > 10) iv = 10;
             prefs->enh.rolling_save_backups = (int)iv;
         } else if (strcmp(k, "rtc_offset_seconds") == 0) {
             prefs->enh.rtc_offset_seconds = (int64_t)strtoll(v, NULL, 10);
@@ -56,6 +69,8 @@ bool pc_prefs_save_ini(const char *path, const PcRuntimePrefs *prefs) {
     fprintf(fp, "# Nintendogs Decrypted PC Configuration\n");
     fprintf(fp, "aspect_mode=%d\n", (int)prefs->enh.aspect_mode);
     fprintf(fp, "target_fps=%d\n", prefs->enh.target_fps);
+    fprintf(fp, "internal_res_scale=%d\n", prefs->enh.internal_res_scale);
+    fprintf(fp, "hud_keep_4_3_safe_zone=%d\n", prefs->enh.hud_keep_4_3_safe_zone ? 1 : 0);
     fprintf(fp, "layout=%d\n", (int)prefs->enh.compositor.layout);
     fprintf(fp, "pip_corner=%d\n", (int)prefs->enh.compositor.pip_corner);
     fprintf(fp, "filter=%d\n", (int)prefs->enh.compositor.filter);

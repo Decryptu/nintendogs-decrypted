@@ -54,6 +54,10 @@ bool ds3d_resize_framebuffer(Ds3dContext *ctx, int width, int height) {
     if (ctx->fb_width == width && ctx->fb_height == height && ctx->color_buf && ctx->depth_buf) {
         return true;
     }
+    Ds2dEngine *eng0 = ds2d_get_engine(0);
+    if (eng0 && eng0->bg0_3d_rgba == ctx->color_buf) {
+        eng0->bg0_3d_rgba = NULL;
+    }
     free(ctx->color_buf);
     free(ctx->depth_buf);
     size_t count = (size_t)width * (size_t)height;
@@ -90,6 +94,8 @@ void ds3d_init(Ds3dContext *ctx) {
     mat4_identity(&ctx->pos_mtx);
     mat4_identity(&ctx->vec_mtx);
     mat4_identity(&ctx->tex_mtx);
+    mat4_identity(&ctx->mvp_mtx);
+    ctx->mvp_dirty = true;
     ctx->cur_r = ctx->cur_g = ctx->cur_b = 1.0f;
     ctx->poly_alpha = 1.0f;
     ctx->cull_mode = GX_CULL_BACK;
@@ -107,6 +113,10 @@ void ds3d_init(Ds3dContext *ctx) {
 
 void ds3d_shutdown(Ds3dContext *ctx) {
     if (!ctx) return;
+    Ds2dEngine *eng0 = ds2d_get_engine(0);
+    if (eng0 && eng0->bg0_3d_rgba == ctx->color_buf) {
+        eng0->bg0_3d_rgba = NULL;
+    }
     free(ctx->color_buf);
     free(ctx->depth_buf);
     ctx->color_buf = NULL;
@@ -141,8 +151,8 @@ void ds3d_load_pltt_vram(Ds3dContext *ctx, const void *src, uint32_t offset, uin
 }
 
 static uint16_t read_pltt_color(const Ds3dContext *ctx, uint32_t pltt_addr, uint32_t index) {
-    uint32_t addr = pltt_addr + index * 2u;
-    if (addr + 2u > DS3D_PLTT_VRAM_SIZE) return 0u;
+    size_t addr = (size_t)pltt_addr + (size_t)index * 2u;
+    if (addr > DS3D_PLTT_VRAM_SIZE || DS3D_PLTT_VRAM_SIZE - addr < 2u) return 0u;
     return read_u16_le(ctx->pltt_vram + addr);
 }
 
@@ -257,6 +267,15 @@ void ds3d_flush_software(Ds3dContext *ctx) {
         ctx->depth_buf[i] = ctx->clear_depth;
     }
 
+    uint32_t *cached_tex = NULL;
+    size_t cached_tex_cap = 0;
+    GXTexFmt cached_fmt = GX_TEXFMT_NONE;
+    uint32_t cached_tex_addr = 0;
+    uint32_t cached_pltt_addr = 0;
+    int cached_w = 0, cached_h = 0;
+    bool cached_pltt0 = false;
+    bool cached_valid = false;
+
     for (int ti = 0; ti < ctx->triangle_count; ++ti) {
         const Ds3dTriangle *tri = &ctx->triangles[ti];
         if (tri->cull_mode == GX_CULL_ALL) continue;
@@ -296,11 +315,34 @@ void ds3d_flush_software(Ds3dContext *ctx) {
         uint32_t *tex_rgba = NULL;
         if (tri->tex_fmt != GX_TEXFMT_NONE && tri->tex_w > 0 && tri->tex_h > 0 &&
             tri->tex_w <= 1024 && tri->tex_h <= 1024) {
-            tex_rgba = (uint32_t *)malloc((size_t)tri->tex_w * (size_t)tri->tex_h * sizeof(uint32_t));
-            if (tex_rgba && !ds3d_decode_texture(ctx, tri->tex_fmt, tri->tex_addr, tri->pltt_addr,
-                                                 tri->tex_w, tri->tex_h, tri->pltt0_transparent, tex_rgba)) {
-                free(tex_rgba);
-                tex_rgba = NULL;
+            if (cached_valid && cached_fmt == tri->tex_fmt &&
+                cached_tex_addr == tri->tex_addr && cached_pltt_addr == tri->pltt_addr &&
+                cached_w == tri->tex_w && cached_h == tri->tex_h &&
+                cached_pltt0 == tri->pltt0_transparent) {
+                tex_rgba = cached_tex;
+            } else {
+                size_t need = (size_t)tri->tex_w * (size_t)tri->tex_h;
+                if (need > cached_tex_cap) {
+                    uint32_t *nb = (uint32_t *)realloc(cached_tex, need * sizeof(uint32_t));
+                    if (nb) {
+                        cached_tex = nb;
+                        cached_tex_cap = need;
+                    }
+                }
+                if (cached_tex && need <= cached_tex_cap &&
+                    ds3d_decode_texture(ctx, tri->tex_fmt, tri->tex_addr, tri->pltt_addr,
+                                        tri->tex_w, tri->tex_h, tri->pltt0_transparent, cached_tex)) {
+                    cached_fmt = tri->tex_fmt;
+                    cached_tex_addr = tri->tex_addr;
+                    cached_pltt_addr = tri->pltt_addr;
+                    cached_w = tri->tex_w;
+                    cached_h = tri->tex_h;
+                    cached_pltt0 = tri->pltt0_transparent;
+                    cached_valid = true;
+                    tex_rgba = cached_tex;
+                } else {
+                    cached_valid = false;
+                }
             }
         }
 
@@ -344,6 +386,17 @@ void ds3d_flush_software(Ds3dContext *ctx) {
                 if (a <= 0.0f) continue;
 
                 ctx->depth_buf[idx] = z;
+                if (ctx->alpha_blend && a < 0.999f) {
+                    uint32_t dst = ctx->color_buf[idx];
+                    float dr = (float)(dst & 0xFFu) / 255.0f;
+                    float dg = (float)((dst >> 8) & 0xFFu) / 255.0f;
+                    float db = (float)((dst >> 16) & 0xFFu) / 255.0f;
+                    float inv_a = 1.0f - a;
+                    r = clamp01(r * a + dr * inv_a);
+                    g = clamp01(g * a + dg * inv_a);
+                    b = clamp01(b * a + db * inv_a);
+                    a = 1.0f;
+                }
                 uint32_t cr = (uint32_t)(r * 255.0f);
                 uint32_t cg = (uint32_t)(g * 255.0f);
                 uint32_t cb = (uint32_t)(b * 255.0f);
@@ -351,8 +404,8 @@ void ds3d_flush_software(Ds3dContext *ctx) {
                 ctx->color_buf[idx] = cr | (cg << 8) | (cb << 16) | (ca << 24);
             }
         }
-        free(tex_rgba);
     }
+    free(cached_tex);
 
     ctx->triangle_count = 0;
 }
@@ -395,7 +448,7 @@ static bool parse_nsb_blocks(const uint8_t *buf, size_t size, const char expecte
 
     for (uint16_t i = 0; i < num_blocks; ++i) {
         uint32_t off = read_u32_le(buf + 16u + (size_t)i * 4u);
-        if (off + 8u > size) return false;
+        if ((size_t)off > size || size - (size_t)off < 8u) return false;
         if (memcmp(buf + off, "MDL0", 4) == 0) {
             out->has_mdl0 = true;
             out->mdl0_offset = off;

@@ -1,9 +1,12 @@
 #ifndef NINTENDOGS_AP_CLIENT_HPP
 #define NINTENDOGS_AP_CLIENT_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -68,6 +71,7 @@ public:
     std::string build_connect_packet() const;
     std::string build_location_checks_packet(const std::vector<uint32_t> &ap_loc_ids) const;
     std::string build_say_packet(const std::string &text) const;
+    std::string build_status_update_packet(int status) const;
     int handle_incoming_packet(const std::string &json_packet);
 
     /* Queries */
@@ -84,6 +88,8 @@ private:
     static bool hook_can_enter_contest(GameContestType type, GameContestClass cls, void *userdata);
 
     void apply_item_to_game(uint32_t ap_item_id, const std::string &sender);
+    void check_and_send_goal();
+    void ws_recv_loop();
 
     GameState *gs_ = nullptr;
     ConnectionState state_ = ConnectionState::Disconnected;
@@ -93,16 +99,22 @@ private:
     int permits_[GAME_CONTEST_COUNT] = {0, 0, 0};
     bool has_flying_disc_ = false;
     int trick_books_ = 0;
+    size_t last_received_index_ = 0;
+    bool goal_sent_ = false;
 
     std::unordered_set<uint32_t> checked_locations_;
     std::unordered_map<uint32_t, uint32_t> solo_placement_;
     std::vector<std::string> chat_log_;
     std::deque<ToastNotification> toasts_;
 
-    /* Opaque WinHTTP WebSocket handles (Windows live transport) */
+    /* Opaque WinHTTP WebSocket handles & async receiver thread (Windows live transport) */
     void *ws_session_ = nullptr;
     void *ws_connect_ = nullptr;
     void *ws_socket_  = nullptr;
+    std::atomic<bool> ws_stop_{false};
+    std::thread ws_recv_thread_;
+    std::mutex ws_recv_mtx_;
+    std::deque<std::string> ws_recv_queue_;
 };
 
 } // namespace nintendogs::ap

@@ -6,10 +6,13 @@
 static GameEventHooks g_hooks = {0};
 
 /* Location ID bases (aligned with M5 Archipelago spec) */
-#define LOC_BASE_CONTEST     1000u
-#define LOC_BASE_WALK_BOX    2000u
-#define LOC_BASE_TRICK       3000u
+#define LOC_BASE_CONTEST      1000u
+#define LOC_BASE_WALK_BOX     2000u
+#define LOC_BASE_TRICK        3000u
 #define LOC_BASE_TP_MILESTONE 4000u
+#define LOC_BASE_SHOP         4100u
+#define GAME_MAX_WALK_BOX_LOCS 15u
+#define GAME_MAX_SHOP_LOCS     6u
 
 static void emit_location(uint32_t loc_id) {
     if (g_hooks.on_location_checked) {
@@ -21,15 +24,20 @@ static void add_trainer_points(GameState *gs, uint32_t pts) {
     uint32_t before = gs->trainer_points;
     gs->trainer_points += pts;
 
-    /* Check TP milestones (1000, 2000, 4000, 8000, 14000, 20000) and unlock breeds */
+    /* Check TP milestones (1000, 2000, 4000, 8000, 14000, 20000) and unlock all 20 breeds */
     static const uint32_t kMilestones[6] = {1000u, 2000u, 4000u, 8000u, 14000u, 20000u};
+    static const uint32_t kMilestoneBreedMasks[6] = {
+        (1u << 6)  | (1u << 7),
+        (1u << 8)  | (1u << 9),
+        (1u << 10) | (1u << 11),
+        (1u << 12) | (1u << 13) | (1u << 14),
+        (1u << 15) | (1u << 16) | (1u << 17),
+        (1u << 18) | (1u << 19)
+    };
     for (uint32_t i = 0; i < 6u; ++i) {
         if (before < kMilestones[i] && gs->trainer_points >= kMilestones[i]) {
             emit_location(LOC_BASE_TP_MILESTONE + i);
-            /* Unlock next breed in vanilla progression */
-            if (6u + i < GAME_BREED_COUNT) {
-                gs->unlocked_breeds_mask |= (1u << (6u + i));
-            }
+            gs->unlocked_breeds_mask |= kMilestoneBreedMasks[i];
         }
     }
 }
@@ -37,6 +45,30 @@ static void add_trainer_points(GameState *gs, uint32_t pts) {
 void game_set_hooks(const GameEventHooks *hooks) {
     if (hooks) g_hooks = *hooks;
     else memset(&g_hooks, 0, sizeof(g_hooks));
+}
+
+void game_state_sanitize(GameState *gs) {
+    if (!gs) return;
+    gs->magic = GAME_SAVE_MAGIC;
+    gs->version = GAME_SAVE_VERSION;
+    if (gs->active_interior >= 8u) gs->active_interior = 0u;
+    if (gs->unlocked_breeds_mask == 0u) gs->unlocked_breeds_mask = 0x3Fu;
+    int first_active = -1;
+    for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
+        GameDog *d = &gs->dogs[i];
+        d->name[GAME_MAX_DOG_NAME - 1] = '\0';
+        if (d->breed_id >= GAME_BREED_COUNT) d->breed_id = (uint8_t)(d->breed_id % GAME_BREED_COUNT);
+        if (d->hunger < 0) d->hunger = 0; else if (d->hunger > 100) d->hunger = 100;
+        if (d->thirst < 0) d->thirst = 0; else if (d->thirst > 100) d->thirst = 100;
+        if (d->cleanliness < 0) d->cleanliness = 0; else if (d->cleanliness > 100) d->cleanliness = 100;
+        if (d->affection < 0) d->affection = 0; else if (d->affection > 1000) d->affection = 1000;
+        if (d->stamina < 0) d->stamina = 0; else if (d->stamina > 100) d->stamina = 100;
+        if (d->active && first_active < 0) first_active = i;
+    }
+    if (gs->selected_dog < 0 || gs->selected_dog >= GAME_MAX_HOME_DOGS ||
+        !gs->dogs[gs->selected_dog].active) {
+        gs->selected_dog = first_active;
+    }
 }
 
 void game_state_init(GameState *gs) {
@@ -145,7 +177,7 @@ bool game_play_toy(GameState *gs, int dog_idx, uint8_t toy_item_id) {
     if (!d || toy_item_id >= GAME_ITEM_SLOTS || gs->inventory[toy_item_id] == 0u) return false;
     d->affection += 20;
     if (d->affection > 1000) d->affection = 1000;
-    if (d->stamina >= 10) d->stamina -= 10;
+    d->stamina = (d->stamina > 10) ? (int16_t)(d->stamina - 10) : 0;
     add_trainer_points(gs, 25u);
     return true;
 }
@@ -182,9 +214,9 @@ GameWalkResult game_go_walk(GameState *gs, int dog_idx, uint32_t route_seed) {
     if (!d || d->stamina < 20) return res;
 
     d->stamina -= 20;
-    if (d->hunger >= 15) d->hunger -= 15;
-    if (d->thirst >= 20) d->thirst -= 20;
-    if (d->cleanliness >= 15) d->cleanliness -= 15;
+    d->hunger = (d->hunger > 15) ? (int16_t)(d->hunger - 15) : 0;
+    d->thirst = (d->thirst > 20) ? (int16_t)(d->thirst - 20) : 0;
+    d->cleanliness = (d->cleanliness > 15) ? (int16_t)(d->cleanliness - 15) : 0;
 
     gs->walks_completed++;
     uint32_t boxes = 1u + (route_seed % 3u);
@@ -195,7 +227,9 @@ GameWalkResult game_go_walk(GameState *gs, int dog_idx, uint32_t route_seed) {
 
     for (uint32_t i = 0; i < boxes; ++i) {
         gs->presents_found++;
-        emit_location(LOC_BASE_WALK_BOX + gs->presents_found);
+        if (gs->presents_found <= GAME_MAX_WALK_BOX_LOCS) {
+            emit_location(LOC_BASE_WALK_BOX + gs->presents_found);
+        }
     }
     gs->cash += res.cash_earned;
     add_trainer_points(gs, res.trainer_points_earned);
@@ -204,8 +238,19 @@ GameWalkResult game_go_walk(GameState *gs, int dog_idx, uint32_t route_seed) {
 
 bool game_buy_item(GameState *gs, uint8_t item_id, uint32_t price) {
     if (!gs || item_id >= GAME_ITEM_SLOTS || gs->cash < price) return false;
+    if (gs->inventory[item_id] >= 99u) return false;
     gs->cash -= price;
-    if (gs->inventory[item_id] < 99u) gs->inventory[item_id]++;
+    gs->inventory[item_id]++;
+    /* Emit Shop Milestone checks (5404100..5404105) when distinct item slots are purchased */
+    uint32_t owned_slots = 0u;
+    for (uint32_t i = 0; i < GAME_ITEM_SLOTS; ++i) {
+        if (gs->inventory[i] > 0u) owned_slots++;
+    }
+    for (uint32_t m = 0; m < GAME_MAX_SHOP_LOCS; ++m) {
+        if (owned_slots >= 4u + m) {
+            emit_location(LOC_BASE_SHOP + m);
+        }
+    }
     add_trainer_points(gs, 15u);
     return true;
 }
@@ -215,7 +260,8 @@ GameContestResult game_enter_contest(GameState *gs, int dog_idx,
                                      int player_score) {
     GameContestResult res = {0};
     GameDog *d = get_dog(gs, dog_idx);
-    if (!d || type >= GAME_CONTEST_COUNT || cls >= GAME_CLASS_COUNT) return res;
+    if (!d || (int)type < 0 || type >= GAME_CONTEST_COUNT ||
+        (int)cls < 0 || cls >= GAME_CLASS_COUNT) return res;
 
     /* Check custom AP permit hook if installed; otherwise vanilla requires previous class gold/silver */
     if (g_hooks.can_enter_contest) {
@@ -292,5 +338,6 @@ bool game_load_from_card(GameState *gs) {
     uint32_t expected = compute_crc32((const uint8_t *)&env.state, sizeof(env.state));
     if (expected != env.crc32) return false;
     *gs = env.state;
+    game_state_sanitize(gs);
     return true;
 }

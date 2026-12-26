@@ -59,20 +59,29 @@ static const char *kRoomNames[8] = {
     "Japanese", "Northern", "Studio", "Outer Space"
 };
 
-static int16_t g_sfx_chime[2048];
+static int16_t g_sfx_chimes[4][2048];
+static const float kChimeFreqs[4] = {440.0f, 587.33f, 740.0f, 880.0f};
 static bool g_sfx_built = false;
 
 static void play_ui_chime(float base_freq) {
     if (!g_sfx_built) {
+        for (int c = 0; c < 4; ++c) {
+            for (int i = 0; i < 2048; ++i) {
+                float t = (float)i / (float)DS_AUDIO_SAMPLE_RATE;
+                float env = (1.0f - ((float)i / 2048.0f));
+                env = env * env; /* Smooth soft exponential decay */
+                g_sfx_chimes[c][i] = (int16_t)(sinf(2.0f * 3.14159265f * kChimeFreqs[c] * t) * 2800.0f * env);
+            }
+        }
         g_sfx_built = true;
     }
-    for (int i = 0; i < 2048; ++i) {
-        float t = (float)i / (float)DS_AUDIO_SAMPLE_RATE;
-        float env = (1.0f - ((float)i / 2048.0f));
-        env = env * env; /* Smooth soft exponential decay */
-        g_sfx_chime[i] = (int16_t)(sinf(2.0f * 3.14159265f * base_freq * t) * 2800.0f * env);
+    int best = 0;
+    float best_diff = fabsf(base_freq - kChimeFreqs[0]);
+    for (int c = 1; c < 4; ++c) {
+        float d = fabsf(base_freq - kChimeFreqs[c]);
+        if (d < best_diff) { best_diff = d; best = c; }
     }
-    ds_audio_play_pcm16(ds_audio_get_mixer(), -1, g_sfx_chime, 2048u,
+    ds_audio_play_pcm16(ds_audio_get_mixer(), -1, g_sfx_chimes[best], 2048u,
                         DS_AUDIO_SAMPLE_RATE, 32, 64, false, 0u);
 }
 
@@ -113,6 +122,14 @@ static void print_controls_for_scene(const SceneRuntime *rt) {
     case SCENE_CONTEST_ARENA:
         printf("CONTEST ARENA ===\n");
         printf("  [Click or Z/Enter] Compete in Disc/Agility/Obedience!   [X] Return Home\n");
+        break;
+    case SCENE_SHOP:
+        printf("SUPPLY SHOP ===\n");
+        printf("  [Up/Down + Click/Enter] Buy Food, Toys & Interiors   [X] Return Home\n");
+        break;
+    case SCENE_BATH_ROOM:
+        printf("BATH ROOM ===\n");
+        printf("  [Click/Drag] Scrub puppy clean   [X] Return Home\n");
         break;
     }
     fflush(stdout);
@@ -331,6 +348,7 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
         if (rt->dog_anims_loaded[ai]) nsbca_free(&rt->dog_anims[ai]);
         rt->dog_anims_loaded[ai] = false;
     }
+    ds_audio_stop_all(ds_audio_get_mixer());
     for (int i = 0; i < 4; ++i) {
         free(rt->rom_sfx_pcm[i]);
         rt->rom_sfx_pcm[i] = NULL;
@@ -372,9 +390,16 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         /* Clear depth buffer ONLY so the puppy always stands cleanly in front of room walls */
         glClear(GL_DEPTH_BUFFER_BIT);
     }
-    nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                           aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
-                           rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    if (active_anim) {
+        nsbmd_draw_gl_with_anim(&rt->dog_model, active_anim, anim_frame,
+                                r->x, gl_y, r->w, r->h,
+                                aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
+                                rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    } else {
+        nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
+                               aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
+                               rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    }
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */
     if (rt->scene == SCENE_HOME_ROOM) {
@@ -568,8 +593,9 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     rt->prev_keys = in->keys_held;
     rt->prev_touch = in->touch_down;
 
-    /* Global PC Options / QoL overlay toggle on SELECT (Backspace) */
-    if (pressed & PLATFORM_KEY_SELECT) {
+    /* Global PC Options / QoL overlay toggle on SELECT (suppressed while typing in text fields) */
+    bool typing_active = rt->ap_panel_open || (rt->scene == SCENE_KENNEL_ADOPT);
+    if ((pressed & PLATFORM_KEY_SELECT) && !typing_active) {
         rt->options_open = !rt->options_open;
         return;
     }
@@ -647,9 +673,12 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 break;
             }
             case 1: {
-                int next = ((int)pc_cfg->aspect_mode + 1) % 3;
+                int next = ((int)pc_cfg->aspect_mode + 1) % 4;
                 pc_cfg->aspect_mode = (PcAspectMode)next;
-                scene_runtime_show_toast(rt, next == 0 ? "ASPECT: 4:3" : (next == 1 ? "ASPECT: 16:9" : "ASPECT: 21:9"));
+                static const char *kAspectLabels[4] = {
+                    "ASPECT: 4:3", "ASPECT: 16:9", "ASPECT: 21:9", "ASPECT: AUTO"
+                };
+                scene_runtime_show_toast(rt, kAspectLabels[next]);
                 break;
             }
             case 2:
@@ -725,8 +754,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         return;
     }
 
-    /* Global layout cycle on L button (Q key) */
-    if (pressed & PLATFORM_KEY_L) {
+    /* Global layout cycle on L button (Q key; suppressed while typing puppy name) */
+    if ((pressed & PLATFORM_KEY_L) && rt->scene != SCENE_KENNEL_ADOPT) {
         int next = ((int)pc_cfg->compositor.layout + 1) % 3;
         pc_cfg->compositor.layout = (PlatformScreenLayout)next;
         const char *names[3] = {"Stacked", "Side-by-Side", "16:9 PiP"};
@@ -797,10 +826,14 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if (touch_click && in->touch_y >= 172u) {
             int btn = (int)(in->touch_x / 64u);
             if (btn == 0)      pressed |= PLATFORM_KEY_DOWN;
-            else if (btn == 1) pressed |= PLATFORM_KEY_A;
+            else if (btn == 1) pressed |= PLATFORM_KEY_START;
             else if (btn == 2) pressed |= PLATFORM_KEY_UP;
             else               pressed |= PLATFORM_KEY_B;
             touch_click = false;
+        }
+        /* Ignore letter-mapped gameplay hotkeys (A/B) when the user just typed a character */
+        if (in->text_len > 0u) {
+            pressed &= (uint16_t)~(PLATFORM_KEY_A | PLATFORM_KEY_B);
         }
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
             int dir = (pressed & PLATFORM_KEY_UP) ? 1 : -1;
@@ -929,15 +962,6 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         }
         if (in->keys_held & PLATFORM_KEY_LEFT)  rt->camera_yaw -= 90.0f * dt_sec;
         if (in->keys_held & PLATFORM_KEY_RIGHT) rt->camera_yaw += 90.0f * dt_sec;
-        if (pressed & PLATFORM_KEY_SELECT) {
-            if (game_save_to_card(&rt->gs)) {
-                scene_runtime_show_toast(rt, "SAVED TO NITRO CARD!");
-                printf("[Save] Saved game state to Nitro CARD.\n");
-            } else {
-                scene_runtime_show_toast(rt, "SAVE FAILED!");
-            }
-            fflush(stdout);
-        }
         if (pressed & PLATFORM_KEY_R) {
             scene_runtime_switch(rt, SCENE_WALK_MAP);
         }

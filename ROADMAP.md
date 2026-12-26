@@ -31,7 +31,7 @@ A standalone native PC port of **Nintendogs (NDS)** — starting with **Dachshun
   - **M6 — Packaging, Multi-Edition Support & Player Hub:**
     - **M6.1–M6.3:** cross-platform CI (`.github/workflows/ci.yml`), multi-edition ROM detector (`platform/fs/editions.c`, `test_editions`) covering Dachshund, Chihuahua, Lab, Shiba, Dalmatian, and Best Friends, and GitHub Pages Player Hub in `site/`.
 - **Next up (start here):**
-  - Full 30-bone `NSBCA` skeletal skinning (`rot3`/`rot5` + 9 retail animation clips), `SDAT` `SBNK`+`SWAR` sample-backed multi-track `SSEQ` BGM, live puppy naming, in-game Archipelago Connect/Solo/Chat UI, retail `.sav`/`.dsv` importer, `ADGE` Home Room Dog AI & petting stroke physics, 3 distinct Contest modes, dynamic window resize, missing-ROM notice, and Linux X11/GLX windowing are all integrated and verified. Ready for tagged release and ongoing upstream `ADGE` decomp sync.
+  - **v0.2.0** release prepared: full 30-bone `NSBCA` skeletal rendering, thread-safe `DsAudioMixer` & `SseqPlayer`, DS BIOS Huffman fix, atomic `CARD` saves, cached SDAT/3D texture & MVP fast paths, non-blocking WebSocket AP client with beatability-verified Play Solo & full 52-location coverage, completed `NintendogsWorld` AutoWorld hooks, updated Player Hub YAML builder, and cross-platform CI/release packaging. Ready for ongoing upstream `ADGE` decomp sync.
 
 ---
 

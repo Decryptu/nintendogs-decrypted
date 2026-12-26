@@ -295,6 +295,8 @@ void ds2d_engine_render(Ds2dEngine *eng) {
     rasterize_oam_layer(eng, obj_rgba, obj_prio);
 
     uint32_t backdrop = ds2d_rgb555_to_rgba8888(eng->bg_pltt[0], 255u);
+    bool do_blend = (eng->blend_mode != DS2D_BLEND_NONE);
+    int brightness = eng->master_brightness;
 
     for (int sy = 0; sy < DS_SCREEN_HEIGHT; ++sy) {
         for (int sx = 0; sx < DS_SCREEN_WIDTH; ++sx) {
@@ -313,6 +315,7 @@ void ds2d_engine_render(Ds2dEngine *eng) {
                         top_col = obj_rgba[idx];
                         top_plane = GX_BLEND_PLANEMASK_OBJ;
                         have_top = true;
+                        if (!do_blend) break;
                     } else {
                         bot_col = obj_rgba[idx];
                         bot_plane = GX_BLEND_PLANEMASK_OBJ;
@@ -342,6 +345,7 @@ void ds2d_engine_render(Ds2dEngine *eng) {
                             top_col = px;
                             top_plane = (1 << b);
                             have_top = true;
+                            if (!do_blend) { have_bot = true; break; }
                         } else {
                             bot_col = px;
                             bot_plane = (1 << b);
@@ -351,8 +355,10 @@ void ds2d_engine_render(Ds2dEngine *eng) {
                 }
             }
 
-            uint32_t final_px = apply_blend(top_col, top_plane, bot_col, bot_plane, eng);
-            final_px = apply_master_brightness(final_px, eng->master_brightness);
+            uint32_t final_px = do_blend ? apply_blend(top_col, top_plane, bot_col, bot_plane, eng) : top_col;
+            if (brightness != 0) {
+                final_px = apply_master_brightness(final_px, brightness);
+            }
             eng->framebuffer[idx] = final_px;
         }
     }
@@ -368,7 +374,7 @@ static bool find_nitro_section(const uint8_t *buf, size_t size, const char magic
     size_t off = header_size;
     for (uint16_t i = 0; i < num_blocks && off + 8u <= size; ++i) {
         uint32_t sec_size = read_u32_le(buf + off + 4);
-        if (sec_size < 8u || off + sec_size > size) return false;
+        if (sec_size < 8u || (size_t)sec_size > size - off) return false;
         if (memcmp(buf + off, magic, 4) == 0) {
             *out_sec = buf + off;
             *out_sec_size = sec_size;
@@ -388,7 +394,7 @@ bool ds_parse_nclr(const uint8_t *buf, size_t size, DsNclrInfo *out) {
     uint32_t fmt = read_u32_le(sec + 8);
     uint32_t pal_size = read_u32_le(sec + 16);
     uint32_t pal_off = read_u32_le(sec + 20);
-    if (8u + pal_off + pal_size > sec_size) return false;
+    if ((uint64_t)8u + (uint64_t)pal_off + (uint64_t)pal_size > (uint64_t)sec_size) return false;
     out->colors = (const uint16_t *)(sec + 8u + pal_off);
     out->color_count = pal_size / 2u;
     out->is_8bpp = (fmt == 4u);
@@ -406,7 +412,7 @@ bool ds_parse_ncgr(const uint8_t *buf, size_t size, DsNcgrInfo *out) {
     uint32_t fmt = read_u32_le(sec + 12);
     uint32_t data_size = read_u32_le(sec + 24);
     uint32_t data_off = read_u32_le(sec + 28);
-    if (8u + data_off + data_size > sec_size) return false;
+    if ((uint64_t)8u + (uint64_t)data_off + (uint64_t)data_size > (uint64_t)sec_size) return false;
     out->tiles = sec + 8u + data_off;
     out->data_size = data_size;
     out->is_8bpp = (fmt == 4u);
@@ -422,7 +428,7 @@ bool ds_parse_nscr(const uint8_t *buf, size_t size, DsNscrInfo *out) {
     out->width_px = read_u16_le(sec + 8);
     out->height_px = read_u16_le(sec + 10);
     uint32_t data_size = read_u32_le(sec + 16);
-    if (20u + data_size > sec_size) return false;
+    if ((uint64_t)20u + (uint64_t)data_size > (uint64_t)sec_size) return false;
     out->entries = (const uint16_t *)(sec + 20u);
     out->entry_count = data_size / 2u;
     return true;

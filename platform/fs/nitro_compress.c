@@ -106,14 +106,14 @@ size_t nitro_uncomp_huff(const uint8_t *src, size_t src_len, uint8_t *dst, size_
     }
 
     size_t tree_size = ((size_t)src[4] + 1u) * 2u;
-    size_t tree_base = 5;
+    size_t tree_base = 4;
     size_t data_pos = 4 + tree_size;
-    if (data_pos > src_len) {
+    if (data_pos > src_len || tree_size < 2u) {
         return 0;
     }
 
     size_t dp = 0;
-    size_t node_off = 0;
+    size_t node_off = 1;
     uint8_t half_byte = 0;
     bool have_low_nibble = false;
 
@@ -126,13 +126,13 @@ size_t nitro_uncomp_huff(const uint8_t *src, size_t src_len, uint8_t *dst, size_
 
         for (int b = 31; b >= 0 && dp < out_size; --b) {
             uint8_t dir = (uint8_t)((bits >> b) & 1u);
-            if (tree_base + node_off >= src_len) {
+            if (tree_base + node_off >= data_pos) {
                 return 0;
             }
             uint8_t node = src[tree_base + node_off];
             bool is_leaf = dir ? ((node & 0x40u) != 0) : ((node & 0x80u) != 0);
             size_t next_off = (node_off & ~(size_t)1u) + ((size_t)(node & 0x3Fu) + 1u) * 2u + dir;
-            if (tree_base + next_off >= src_len) {
+            if (tree_base + next_off >= data_pos) {
                 return 0;
             }
             if (is_leaf) {
@@ -148,7 +148,7 @@ size_t nitro_uncomp_huff(const uint8_t *src, size_t src_len, uint8_t *dst, size_
                         have_low_nibble = false;
                     }
                 }
-                node_off = 0;
+                node_off = 1;
             } else {
                 node_off = next_off;
             }

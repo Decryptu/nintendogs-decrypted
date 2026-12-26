@@ -5,10 +5,11 @@ APWORLD_ROOT = Path(__file__).resolve().parents[1]
 if str(APWORLD_ROOT) not in sys.path:
     sys.path.insert(0, str(APWORLD_ROOT))
 
-from nintendogs import generate_solo_seed
+from nintendogs import generate_solo_seed, verify_beatable
 from nintendogs.items import ITEM_TABLE
 from nintendogs.locations import LOCATION_TABLE
 from nintendogs.options import GoalOption, NintendogsOptions
+from nintendogs.rules import is_goal_reached
 
 
 def test_unique_ids():
@@ -40,3 +41,25 @@ def test_minimal_locations_seed():
     gen = generate_solo_seed(seed=99, options=opts)
     assert len(gen.placement) == 27  # 15 contests + 6 TP + 6 shop
     assert len(gen.spheres) >= 2
+
+
+def test_option_clamping_and_tp_goal_ceiling():
+    opts = NintendogsOptions(
+        goal=GoalOption.TRAINER_POINTS,
+        required_trophies=99,
+        trainer_points_goal=5000,
+        trap_chance=120,
+    )
+    assert opts.required_trophies == 15
+    assert opts.trap_chance == 50
+    # 5000 TP rounds up to the 8000 TP milestone (needs 4 permits, not 2)
+    assert not is_goal_reached(opts, {"Progressive Disc Permit": 2})
+    assert is_goal_reached(opts, {"Progressive Disc Permit": 4})
+
+
+def test_verify_beatable_rejects_softlock():
+    opts = NintendogsOptions(goal=GoalOption.CHAMPIONSHIP_SWEEP)
+    # Place every progression item behind Disc Championship Gold so nothing is reachable
+    placement = {loc: "Cash Bundle ($250)" for loc in LOCATION_TABLE}
+    placement["Disc Championship Gold"] = "Flying Disc"
+    assert verify_beatable(opts, placement) is None

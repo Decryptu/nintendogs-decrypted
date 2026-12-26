@@ -62,6 +62,7 @@ struct PlatformApp {
 #if defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
     Display *x_dpy;
     Window x_win;
+    Colormap x_cmap;
     GLXContext x_glx;
     Atom x_wm_delete;
 #endif
@@ -76,7 +77,9 @@ uint64_t platform_time_us(void) {
     }
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    return (uint64_t)((now.QuadPart * 1000000ULL) / (uint64_t)freq.QuadPart);
+    uint64_t q = (uint64_t)now.QuadPart / (uint64_t)freq.QuadPart;
+    uint64_t r = (uint64_t)now.QuadPart % (uint64_t)freq.QuadPart;
+    return q * 1000000ULL + (r * 1000000ULL) / (uint64_t)freq.QuadPart;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -112,6 +115,65 @@ void platform_rtc_get_time(int64_t offset_seconds, PlatformRtcTime *out) {
     out->second = (uint8_t)lt.tm_sec;
 }
 
+#if defined(_WIN32) || (defined(__linux__) && defined(NINTENDOGS_HAVE_X11))
+static void update_touch_from_mouse(PlatformApp *app, int mx, int my, bool down) {
+    app->input.touch_down = down;
+    if (app->client_w <= 0 || app->client_h <= 0) {
+        return;
+    }
+    int rx = 0, ry = 0, rw = app->client_w, rh = app->client_h;
+    if (app->cfg.layout == PLATFORM_LAYOUT_STACKED) {
+        int sw = 256, sh = 384;
+        int fw, fh, fx, fy;
+        if (app->client_w * sh > app->client_h * sw) {
+            fh = app->client_h;
+            fw = (fh * sw) / sh;
+            fx = (app->client_w - fw) / 2;
+            fy = 0;
+        } else {
+            fw = app->client_w;
+            fh = (fw * sh) / sw;
+            fx = 0;
+            fy = (app->client_h - fh) / 2;
+        }
+        int half_h = fh / 2;
+        rx = fx;
+        ry = fy + half_h;
+        rw = fw;
+        rh = fh - half_h;
+    } else if (app->cfg.layout == PLATFORM_LAYOUT_SIDE_BY_SIDE) {
+        int sw = 512, sh = 192;
+        int fw, fh, fx, fy;
+        if (app->client_w * sh > app->client_h * sw) {
+            fh = app->client_h;
+            fw = (fh * sw) / sh;
+            fx = (app->client_w - fw) / 2;
+            fy = 0;
+        } else {
+            fw = app->client_w;
+            fh = (fw * sh) / sw;
+            fx = 0;
+            fy = (app->client_h - fh) / 2;
+        }
+        int half_w = fw / 2;
+        rx = fx + half_w;
+        ry = fy;
+        rw = fw - half_w;
+        rh = fh;
+    }
+    if (rw <= 0) rw = 1;
+    if (rh <= 0) rh = 1;
+    int tx = ((mx - rx) * 256) / rw;
+    int ty = ((my - ry) * 192) / rh;
+    if (tx < 0) tx = 0;
+    if (tx > 255) tx = 255;
+    if (ty < 0) ty = 0;
+    if (ty > 191) ty = 191;
+    app->input.touch_x = (uint16_t)tx;
+    app->input.touch_y = (uint16_t)ty;
+}
+#endif
+
 #ifdef _WIN32
 static uint16_t map_vk_to_ds_key(WPARAM vk) {
     switch (vk) {
@@ -132,33 +194,6 @@ static uint16_t map_vk_to_ds_key(WPARAM vk) {
         case VK_RIGHT: return PLATFORM_KEY_RIGHT;
         default: return 0;
     }
-}
-
-static void update_touch_from_mouse(PlatformApp *app, int mx, int my, bool down) {
-    app->input.touch_down = down;
-    if (app->client_w <= 0 || app->client_h <= 0) {
-        return;
-    }
-    int tx = 0;
-    int ty = 0;
-    if (app->cfg.layout == PLATFORM_LAYOUT_STACKED) {
-        int half_h = app->client_h / 2;
-        tx = (mx * 256) / app->client_w;
-        ty = ((my - half_h) * 192) / (half_h > 0 ? half_h : 1);
-    } else if (app->cfg.layout == PLATFORM_LAYOUT_SIDE_BY_SIDE) {
-        int half_w = app->client_w / 2;
-        tx = ((mx - half_w) * 256) / (half_w > 0 ? half_w : 1);
-        ty = (my * 192) / app->client_h;
-    } else {
-        tx = (mx * 256) / app->client_w;
-        ty = (my * 192) / app->client_h;
-    }
-    if (tx < 0) tx = 0;
-    if (tx > 255) tx = 255;
-    if (ty < 0) ty = 0;
-    if (ty > 191) ty = 191;
-    app->input.touch_x = (uint16_t)tx;
-    app->input.touch_y = (uint16_t)ty;
 }
 
 static LRESULT CALLBACK platform_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -203,13 +238,21 @@ static LRESULT CALLBACK platform_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 }
             }
             return 0;
+        case WM_KILLFOCUS:
+            if (app) {
+                app->input.keys_held = 0;
+                app->input.touch_down = false;
+            }
+            return 0;
         case WM_LBUTTONDOWN:
             if (app) {
+                SetCapture(hwnd);
                 update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), true);
             }
             return 0;
         case WM_LBUTTONUP:
             if (app) {
+                ReleaseCapture();
                 update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), false);
             }
             return 0;
@@ -297,9 +340,9 @@ PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
             int attribs[] = { GLX_RGBA, GLX_DEPTH_SIZE, 24, GLX_DOUBLEBUFFER, None };
             XVisualInfo *vi = glXChooseVisual(app->x_dpy, screen, attribs);
             if (vi) {
-                Colormap cmap = XCreateColormap(app->x_dpy, RootWindow(app->x_dpy, vi->screen), vi->visual, AllocNone);
+                app->x_cmap = XCreateColormap(app->x_dpy, RootWindow(app->x_dpy, vi->screen), vi->visual, AllocNone);
                 XSetWindowAttributes swa;
-                swa.colormap = cmap;
+                swa.colormap = app->x_cmap;
                 swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask |
                                  ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                                  StructureNotifyMask;
@@ -346,6 +389,7 @@ void platform_app_destroy(PlatformApp *app) {
             glXDestroyContext(app->x_dpy, app->x_glx);
         }
         if (app->x_win) XDestroyWindow(app->x_dpy, app->x_win);
+        if (app->x_cmap) XFreeColormap(app->x_dpy, app->x_cmap);
         XCloseDisplay(app->x_dpy);
     }
 #endif
@@ -402,8 +446,15 @@ bool platform_app_poll(PlatformApp *app) {
                 else if (ks == XK_Down) app->input.keys_held |= PLATFORM_KEY_DOWN;
                 else if (ks == XK_Left) app->input.keys_held |= PLATFORM_KEY_LEFT;
                 else if (ks == XK_Right) app->input.keys_held |= PLATFORM_KEY_RIGHT;
-                else if (n == 1 && buf[0] >= 32 && buf[0] <= 126 &&
-                         app->input.text_len < sizeof(app->input.text_input) - 1u) {
+                else if (ks == XK_F1 || ks == XK_Tab || ks == XK_Shift_L || ks == XK_Shift_R) app->input.keys_held |= PLATFORM_KEY_SELECT;
+                else if (ks == XK_z || ks == XK_Z) app->input.keys_held |= PLATFORM_KEY_A;
+                else if (ks == XK_x || ks == XK_X) app->input.keys_held |= PLATFORM_KEY_B;
+                else if (ks == XK_a || ks == XK_A) app->input.keys_held |= PLATFORM_KEY_Y;
+                else if (ks == XK_s || ks == XK_S) app->input.keys_held |= PLATFORM_KEY_X;
+                else if (ks == XK_q || ks == XK_Q) app->input.keys_held |= PLATFORM_KEY_L;
+                else if (ks == XK_w || ks == XK_W) app->input.keys_held |= PLATFORM_KEY_R;
+                if (n == 1 && buf[0] >= 32 && buf[0] <= 126 &&
+                    app->input.text_len < sizeof(app->input.text_input) - 1u) {
                     app->input.text_input[app->input.text_len++] = buf[0];
                     app->input.text_input[app->input.text_len] = '\0';
                 }
@@ -414,14 +465,19 @@ bool platform_app_poll(PlatformApp *app) {
                 else if (ks == XK_Down) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_DOWN;
                 else if (ks == XK_Left) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_LEFT;
                 else if (ks == XK_Right) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_RIGHT;
+                else if (ks == XK_F1 || ks == XK_Tab || ks == XK_Shift_L || ks == XK_Shift_R) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_SELECT;
+                else if (ks == XK_z || ks == XK_Z) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_A;
+                else if (ks == XK_x || ks == XK_X) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_B;
+                else if (ks == XK_a || ks == XK_A) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_Y;
+                else if (ks == XK_s || ks == XK_S) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_X;
+                else if (ks == XK_q || ks == XK_Q) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_L;
+                else if (ks == XK_w || ks == XK_W) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_R;
             } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
-                app->input.touch_down = true;
-                if (app->client_w > 0 && app->client_h > 0) {
-                    app->input.touch_x = (uint16_t)((ev.xbutton.x * 256) / app->client_w);
-                    app->input.touch_y = (uint16_t)((ev.xbutton.y * 192) / app->client_h);
-                }
+                update_touch_from_mouse(app, ev.xbutton.x, ev.xbutton.y, true);
             } else if (ev.type == ButtonRelease && ev.xbutton.button == Button1) {
-                app->input.touch_down = false;
+                update_touch_from_mouse(app, ev.xbutton.x, ev.xbutton.y, false);
+            } else if (ev.type == MotionNotify && app->input.touch_down) {
+                update_touch_from_mouse(app, ev.xmotion.x, ev.xmotion.y, true);
             }
         }
     }
