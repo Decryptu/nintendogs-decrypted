@@ -69,6 +69,7 @@ typedef struct SceneRuntime {
     bool bgm_muted;
     bool bgm_mute_dirty;
     int requested_sseq_idx;
+    bool ap_hint_requested;
 
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];

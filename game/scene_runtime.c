@@ -331,6 +331,20 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
                            aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+
+    /* Render companion puppies in the Home Room when player has adopted 2 or 3 dogs */
+    if (rt->scene == SCENE_HOME_ROOM) {
+        int extra_slot = 0;
+        for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
+            if (!rt->gs.dogs[i].active || i == rt->gs.selected_dog) continue;
+            float side_yaw = yaw + ((extra_slot == 0) ? -35.0f : 35.0f);
+            float side_zoom = (extra_slot == 0) ? 3.5f : 3.9f;
+            nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
+                                   aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
+                                   rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
+            extra_slot++;
+        }
+    }
     if (rt->acce_model_loaded && rt->current_acce_idx > 0) {
         float acc_y = (rt->current_acce_idx == 4) ? (-0.05f + bob) : (0.36f + bob);
         nsbmd_draw_gl(&rt->acce_model, r->x, gl_y, r->w, r->h,
@@ -643,6 +657,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 prefs.bgm_muted = rt->bgm_muted;
                 bool ok_card = game_save_to_card(&rt->gs);
                 bool ok_ini = pc_prefs_save_ini("nintendogs.ini", &prefs);
+                if (rt->ap_hud_active) rt->ap_hint_requested = true;
                 scene_runtime_show_toast(rt, (ok_card && ok_ini) ? "SAVED CARD & NINTENDOGS.INI!" : "SAVED CONFIG!");
                 break;
             }
@@ -702,10 +717,22 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         } else if (pressed & PLATFORM_KEY_B) {
             scene_runtime_switch(rt, SCENE_MAIN_MENU);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
-            if (rt->gs.selected_dog < 0) {
-                game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, "Biscuit");
-                play_retail_sfx(rt, 3, 880.0f);
-                scene_runtime_show_toast(rt, "ADOPTED BISCUIT!");
+            static const char *kPuppyNames[GAME_MAX_HOME_DOGS] = {"Biscuit", "Mochi", "Peanut"};
+            int active_cnt = 0;
+            for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
+                if (rt->gs.dogs[i].active) active_cnt++;
+            }
+            if (active_cnt < GAME_MAX_HOME_DOGS) {
+                int slot = game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, kPuppyNames[active_cnt]);
+                if (slot >= 0) {
+                    rt->gs.selected_dog = slot;
+                    play_retail_sfx(rt, 3, 880.0f);
+                    char msg[64];
+                    snprintf(msg, sizeof(msg), "ADOPTED %s! (%d/3 DOGS)", kPuppyNames[active_cnt], active_cnt + 1);
+                    scene_runtime_show_toast(rt, msg);
+                }
+            } else {
+                scene_runtime_show_toast(rt, "HOME FULL (3/3 DOGS)!");
             }
             scene_runtime_switch(rt, SCENE_HOME_ROOM);
         }

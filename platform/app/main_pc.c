@@ -82,6 +82,10 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     }
 #ifdef NINTENDOGS_AP
     if (ctx->ap) {
+        if (ctx->runtime.ap_hint_requested) {
+            ap_bridge_request_hint(ctx->ap, "Flying Disc");
+            ctx->runtime.ap_hint_requested = false;
+        }
         ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
         ApHudStatus ahs;
         ap_bridge_get_hud_status(ctx->ap, &ahs);

@@ -50,6 +50,10 @@ add_executable(test_save_compat test_save_compat.c)
 target_link_libraries(test_save_compat PRIVATE nintendogs_game)
 add_test(NAME test_save_compat COMMAND test_save_compat)
 
+add_executable(test_nitro_text test_nitro_text.c)
+target_link_libraries(test_nitro_text PRIVATE nintendogs_game)
+add_test(NAME test_nitro_text COMMAND test_nitro_text)
+
 if(NINTENDOGS_AP)
     add_executable(test_ap_client test_ap_client.cpp)
     target_link_libraries(test_ap_client PRIVATE nintendogs_ap)

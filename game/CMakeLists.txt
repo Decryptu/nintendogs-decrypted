@@ -8,6 +8,7 @@ add_library(nintendogs_game STATIC
     scene_runtime.c
     adge_decomp.c
     ds_save_compat.c
+    nitro_text.c
 )
 
 target_include_directories(nintendogs_game PUBLIC
