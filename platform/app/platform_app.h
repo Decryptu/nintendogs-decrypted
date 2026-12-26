@@ -37,6 +37,10 @@ typedef struct PlatformInputState {
     uint16_t touch_x;        /* 0..255 DS touch X */
     uint16_t touch_y;        /* 0..191 DS touch Y */
     bool lid_closed;
+    char text_input[16];     /* Printable ASCII characters typed this frame */
+    uint8_t text_len;
+    bool text_backspace;
+    bool text_enter;
 } PlatformInputState;
 
 typedef struct PlatformRtcTime {
@@ -72,6 +76,12 @@ void platform_app_present(PlatformApp *app);
 
 /* Query current input state. */
 void platform_app_get_input(const PlatformApp *app, PlatformInputState *out);
+
+/* Query current live window client dimensions (tracks dynamic user resizes). */
+void platform_app_get_size(const PlatformApp *app, int *out_w, int *out_h);
+
+/* Show a user-facing modal notice (Win32 MessageBox when windowed, stderr otherwise). */
+void platform_app_show_notice(bool headless, const char *title, const char *body);
 
 /* Inject synthetic input (for tests / no-mic fallback / automation). */
 void platform_app_set_input(PlatformApp *app, const PlatformInputState *in);

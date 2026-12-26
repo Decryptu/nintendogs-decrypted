@@ -60,6 +60,11 @@ void ap_bridge_request_hint(ApBridgeHandle *h, const char *item_name) {
     h->client.request_hint(item_name);
 }
 
+void ap_bridge_send_chat(ApBridgeHandle *h, const char *message) {
+    if (!h || !message || !message[0]) return;
+    h->client.send_chat(message);
+}
+
 void ap_bridge_get_hud_status(const ApBridgeHandle *h, ApHudStatus *out) {
     if (!out) return;
     out->active = false;

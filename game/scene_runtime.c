@@ -4,6 +4,7 @@
 #include "ds_2d.h"
 #include "ds_3d.h"
 #include "ds_audio.h"
+#include "ds_save_compat.h"
 #include "hud_overlay.h"
 #include "nitro.h"
 #include "pc_config_io.h"
@@ -257,6 +258,11 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     rt->walk_seed = 1u;
     rt->camera_yaw = 25.0f;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
+    adge_dog_ai_init(&rt->dog_ai, 0xAD6E0003u);
+    snprintf(rt->puppy_name_input, sizeof(rt->puppy_name_input), "Biscuit");
+    snprintf(rt->ap_host_input, sizeof(rt->ap_host_input), "archipelago.gg:38281");
+    snprintf(rt->ap_slot_input, sizeof(rt->ap_slot_input), "Nintendogs");
+    snprintf(rt->ap_chat_input, sizeof(rt->ap_chat_input), "!hint Flying Disc");
     if (rom_mounted) {
         rt->dog_model_loaded = rom_load_nsbmd_model(breed_catalog_arc_path(0), &rt->dog_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[0], &rt->room_model);
@@ -269,6 +275,15 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
             rt->dog_anims_loaded[ai] = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", (uint32_t)(4 + ai), &rt->dog_anims[ai]);
             if (rt->dog_anims_loaded[ai]) anims_ok++;
         }
+        static const char *kTrickAnims[3] = {
+            "/Dog/Anm/Load/A_L_sit_a.nsbca",
+            "/Dog/Anm/Load/A_L_down_a.nsbca",
+            "/Dog/Anm/Load/A_L_lie_aL.nsbca"
+        };
+        for (int ti = 0; ti < 3; ++ti) {
+            rt->dog_anims_loaded[6 + ti] = rom_load_nsbca_file(kTrickAnims[ti], &rt->dog_anims[6 + ti]);
+            if (rt->dog_anims_loaded[6 + ti]) anims_ok++;
+        }
         int sfx_loaded = 0;
         for (uint32_t si = 0; si < 4u; ++si) {
             if (rom_load_sdat_swav(0, si, &rt->rom_sfx_pcm[si], &rt->rom_sfx_samples[si], &rt->rom_sfx_rate[si])) {
@@ -279,7 +294,7 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
                rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count,
                rt->toy_model.vertex_count, rt->disc_model.vertex_count, rt->trophy_model.vertex_count);
-        printf("Retail Anim/SFX: NSBCA=%d/6 clips loaded (hop_h + jump_a..e), SWAR[0]=%d/4 samples loaded\n",
+        printf("Retail Anim/SFX: NSBCA=%d/9 clips loaded (30-bone skinning: hop/jump + sit/down/lie), SWAR[0]=%d/4 samples\n",
                anims_ok, sfx_loaded);
         scene_runtime_switch(rt, SCENE_TITLE);
     }
@@ -298,7 +313,7 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->trophy_model_loaded) nsbmd_free(&rt->trophy_model);
     if (rt->sponge_model_loaded) nsbmd_free(&rt->sponge_model);
     if (rt->acce_model_loaded) nsbmd_free(&rt->acce_model);
-    for (int ai = 0; ai < 6; ++ai) {
+    for (int ai = 0; ai < 9; ++ai) {
         if (rt->dog_anims_loaded[ai]) nsbca_free(&rt->dog_anims[ai]);
         rt->dog_anims_loaded[ai] = false;
     }
@@ -325,20 +340,23 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     int gl_y = window_h - (r->y + r->h);
 
     float anim_y = 0.0f, anim_z = 0.0f;
-    int aidx = rt->active_anim_idx % 6;
-    if (rt->dog_anims_loaded[aidx]) {
-        nsbca_sample_root(&rt->dog_anims[aidx], rt->anim_time * 30.0f, &anim_y, &anim_z);
+    int aidx = rt->active_anim_idx % 9;
+    const NsbcaAnim *active_anim = rt->dog_anims_loaded[aidx] ? &rt->dog_anims[aidx] : NULL;
+    float anim_frame = rt->anim_time * 30.0f;
+    if (active_anim) {
+        nsbca_sample_root(active_anim, anim_frame, &anim_y, &anim_z);
     }
     float bob = anim_y + rt->pet_sparkle * 0.08f;
-    float yaw = rt->camera_yaw + sinf(rt->anim_time * 0.8f) * 12.0f;
+    float yaw = rt->camera_yaw + rt->dog_ai.current_yaw_deg + sinf(rt->anim_time * 0.6f) * 6.0f;
 
     if (rt->room_model_loaded) {
         nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
                       aspect, yaw * 0.25f, 14.0f, 3.4f, -0.15f, false, true);
     }
-    nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                           aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
-                           rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    nsbmd_draw_gl_with_anim(&rt->dog_model, active_anim, anim_frame,
+                            r->x, gl_y, r->w, r->h,
+                            aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
+                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */
     if (rt->scene == SCENE_HOME_ROOM) {
@@ -346,11 +364,13 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
             if (!rt->gs.dogs[i].active || i == rt->gs.selected_dog) continue;
             NsbmdModel *cm = rt->companion_loaded[i] ? &rt->companion_models[i] : &rt->dog_model;
+            const NsbcaAnim *comp_anim = rt->dog_anims_loaded[6] ? &rt->dog_anims[6] : active_anim;
             float side_yaw = yaw + ((extra_slot == 0) ? -35.0f : 35.0f);
             float side_zoom = (extra_slot == 0) ? 3.5f : 3.9f;
-            nsbmd_draw_gl_animated(cm, r->x, gl_y, r->w, r->h,
-                                   aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
-                                   rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
+            nsbmd_draw_gl_with_anim(cm, comp_anim, anim_frame + (float)(extra_slot + 1) * 15.0f,
+                                    r->x, gl_y, r->w, r->h,
+                                    aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
+                                    rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
             extra_slot++;
         }
     }
@@ -394,6 +414,14 @@ void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
     strncpy(rt->toast_text, msg, sizeof(rt->toast_text) - 1);
     rt->toast_text[sizeof(rt->toast_text) - 1] = '\0';
     rt->toast_timer = 3.0f;
+    if (rt->ap_log_count < 4) {
+        snprintf(rt->ap_log[rt->ap_log_count++], 96, "%s", msg);
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            memcpy(rt->ap_log[i], rt->ap_log[i + 1], 96);
+        }
+        snprintf(rt->ap_log[3], 96, "%s", msg);
+    }
 }
 
 void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
@@ -448,11 +476,16 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
     /* Interactive Contest Accuracy Meter */
     if (rt->scene == SCENE_CONTEST_ARENA) {
-        float mw = 360.0f;
+        static const char *kContestHints[3] = {
+            "DISC COMP - CLICK/ENTER AT GREEN CENTER TO THROW!",
+            "AGILITY TRIAL - TIME HURDLE JUMP AT GREEN CENTER!",
+            "OBEDIENCE TRIAL - TRICK BONUS + TIMING METER!"
+        };
+        float mw = 390.0f;
         float mx = ((float)window_w - mw) * 0.5f;
         float my = (float)window_h - 86.0f;
         hud_draw_rect(mx - 10.0f, my - 24.0f, mw + 20.0f, 50.0f, 0.06f, 0.08f, 0.11f, 0.84f);
-        hud_draw_text(mx, my - 18.0f, 1.5f, "TIMING METER - CLICK/ENTER AT GREEN CENTER!", 0.95f, 0.96f, 0.98f, 1.0f);
+        hud_draw_text(mx, my - 18.0f, 1.45f, kContestHints[rt->selected_contest % 3], 0.95f, 0.96f, 0.98f, 1.0f);
         hud_draw_rect(mx, my, mw, 18.0f, 0.18f, 0.20f, 0.24f, 0.95f);
         /* Green sweet spot in center */
         hud_draw_rect(mx + mw * 0.40f, my, mw * 0.20f, 18.0f, 0.20f, 0.80f, 0.45f, 0.90f);
@@ -482,6 +515,12 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
     }
 
     /* Interactive Shop & Bath Room HUD */
+    if (rt->scene == SCENE_KENNEL_ADOPT) {
+        char nline[96];
+        snprintf(nline, sizeof(nline), "PUPPY NAME: %s_  (TYPE TO RENAME!)", rt->puppy_name_input);
+        hud_draw_rect(12.0f, 62.0f, 460.0f, 34.0f, 0.06f, 0.08f, 0.12f, 0.88f);
+        hud_draw_text(22.0f, 72.0f, 1.5f, nline, 0.98f, 0.94f, 0.58f, 1.0f);
+    }
     if (rt->scene == SCENE_SHOP) {
         char sline[96];
         snprintf(sline, sizeof(sline), "PREVIEW: %s ($200) | CASH: $%u",
@@ -555,13 +594,13 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
     /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay */
     if (rt->options_open) {
-        float ow = 460.0f, oh = 296.0f;
+        float ow = 480.0f, oh = 354.0f;
         float ox = ((float)window_w - ow) * 0.5f;
         float oy = ((float)window_h - oh) * 0.5f;
         hud_draw_rect(ox, oy, ow, oh, 0.05f, 0.07f, 0.11f, 0.94f);
         hud_draw_text(ox + 16.0f, oy + 14.0f, 1.9f, "PC OPTIONS / QOL / NO-MIC TRICKS", 0.35f, 0.88f, 0.76f, 1.0f);
 
-        char opt_lines[8][72];
+        char opt_lines[10][72];
         snprintf(opt_lines[0], sizeof(opt_lines[0]), "1. CYCLE SCREEN LAYOUT (PIP/STACKED/SIDE)");
         snprintf(opt_lines[1], sizeof(opt_lines[1]), "2. CYCLE ASPECT RATIO (16:9 / 21:9 / 4:3)");
         snprintf(opt_lines[2], sizeof(opt_lines[2]), "3. TOGGLE TARGET FPS (60 / 30)");
@@ -571,13 +610,44 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
         snprintf(opt_lines[6], sizeof(opt_lines[6]), "7. NO-MIC TRICK: %s",
                  ds_voice_command_name((DsVoiceCommand)rt->next_trick_idx));
         snprintf(opt_lines[7], sizeof(opt_lines[7]), "8. SAVE CARD + NINTENDOGS.INI");
+        snprintf(opt_lines[8], sizeof(opt_lines[8]), "9. ARCHIPELAGO CONNECT / CHAT / SOLO");
+        snprintf(opt_lines[9], sizeof(opt_lines[9]), "10. IMPORT RETAIL DS .SAV / .DSV");
 
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < 10; ++i) {
             float ry = oy + 46.0f + (float)i * 29.0f;
             if (i == rt->options_cursor) {
                 hud_draw_rect(ox + 10.0f, ry - 4.0f, ow - 20.0f, 24.0f, 0.18f, 0.45f, 0.38f, 0.92f);
             }
             hud_draw_text(ox + 18.0f, ry + 2.0f, 1.5f, opt_lines[i], 0.96f, 0.98f, 1.0f, 1.0f);
+        }
+    }
+
+    /* In-Game Archipelago Multiworld Connect / Play Solo / Chat Panel */
+    if (rt->ap_panel_open) {
+        float aw = 520.0f, ah = 330.0f;
+        float ax = ((float)window_w - aw) * 0.5f;
+        float ay = ((float)window_h - ah) * 0.5f;
+        hud_draw_rect(ax, ay, aw, ah, 0.06f, 0.05f, 0.12f, 0.95f);
+        hud_draw_text(ax + 16.0f, ay + 14.0f, 1.8f, "ARCHIPELAGO MULTIWORLD & CHAT", 0.72f, 0.88f, 1.0f, 1.0f);
+
+        char ap_rows[5][80];
+        snprintf(ap_rows[0], sizeof(ap_rows[0]), "1. START PLAY SOLO (OFFLINE SEED)");
+        snprintf(ap_rows[1], sizeof(ap_rows[1]), "2. HOST: %s%s", rt->ap_host_input, rt->ap_panel_cursor == 1 ? "_" : "");
+        snprintf(ap_rows[2], sizeof(ap_rows[2]), "3. SLOT: %s%s", rt->ap_slot_input, rt->ap_panel_cursor == 2 ? "_" : "");
+        snprintf(ap_rows[3], sizeof(ap_rows[3]), "4. CONNECT LIVE SERVER");
+        snprintf(ap_rows[4], sizeof(ap_rows[4]), "5. SEND CHAT/HINT: %s%s", rt->ap_chat_input, rt->ap_panel_cursor == 4 ? "_" : "");
+
+        for (int i = 0; i < 5; ++i) {
+            float ry = ay + 46.0f + (float)i * 29.0f;
+            if (i == rt->ap_panel_cursor) {
+                hud_draw_rect(ax + 10.0f, ry - 4.0f, aw - 20.0f, 24.0f, 0.24f, 0.22f, 0.48f, 0.92f);
+            }
+            hud_draw_text(ax + 18.0f, ry + 2.0f, 1.45f, ap_rows[i], 0.96f, 0.98f, 1.0f, 1.0f);
+        }
+
+        hud_draw_text(ax + 16.0f, ay + 198.0f, 1.4f, "RECENT LOG (UP/DOWN SELECT, TYPE TO EDIT, X=CLOSE):", 0.65f, 0.82f, 0.95f, 1.0f);
+        for (int i = 0; i < rt->ap_log_count && i < 4; ++i) {
+            hud_draw_text(ax + 18.0f, ay + 220.0f + (float)i * 24.0f, 1.35f, rt->ap_log[i], 0.88f, 0.92f, 0.96f, 1.0f);
         }
     }
 
@@ -607,7 +677,9 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         rt->trophy_showcase_timer -= dt_sec;
         if (rt->trophy_showcase_timer < 0.0f) rt->trophy_showcase_timer = 0.0f;
     }
-    rt->contest_meter_phase = 0.5f + 0.5f * sinf(rt->anim_time * 3.6f);
+    /* Agility runs a slightly brisker timing bar than Disc/Obedience */
+    float meter_spd = ((rt->selected_contest % 3) == 1) ? 4.8f : 3.6f;
+    rt->contest_meter_phase = 0.5f + 0.5f * sinf(rt->anim_time * meter_spd);
     if (rt->pet_sparkle > 0.0f) {
         rt->pet_sparkle -= dt_sec * 1.5f;
         if (rt->pet_sparkle < 0.0f) rt->pet_sparkle = 0.0f;
@@ -624,21 +696,68 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         return;
     }
 
+    /* In-Game Archipelago Panel input handling */
+    if (rt->ap_panel_open) {
+        char *edit_buf = NULL;
+        size_t edit_cap = 0;
+        if (rt->ap_panel_cursor == 1) { edit_buf = rt->ap_host_input; edit_cap = sizeof(rt->ap_host_input); }
+        else if (rt->ap_panel_cursor == 2) { edit_buf = rt->ap_slot_input; edit_cap = sizeof(rt->ap_slot_input); }
+        else if (rt->ap_panel_cursor == 4) { edit_buf = rt->ap_chat_input; edit_cap = sizeof(rt->ap_chat_input); }
+
+        if (edit_buf) {
+            if (in->text_backspace) {
+                size_t l = strlen(edit_buf);
+                if (l > 0) edit_buf[l - 1] = '\0';
+            }
+            for (uint8_t ci = 0; ci < in->text_len; ++ci) {
+                size_t l = strlen(edit_buf);
+                if (l + 1u < edit_cap) {
+                    edit_buf[l] = in->text_input[ci];
+                    edit_buf[l + 1] = '\0';
+                }
+            }
+        }
+        if (pressed & PLATFORM_KEY_UP) {
+            rt->ap_panel_cursor = (rt->ap_panel_cursor + 4) % 5;
+        } else if (pressed & PLATFORM_KEY_DOWN) {
+            rt->ap_panel_cursor = (rt->ap_panel_cursor + 1) % 5;
+        } else if ((pressed & PLATFORM_KEY_B) && !edit_buf) {
+            rt->ap_panel_open = false;
+        } else if (touch_click || in->text_enter || (pressed & PLATFORM_KEY_START)) {
+            if (touch_click && in->touch_y >= 54u && in->touch_y <= 124u) {
+                int r = (int)((in->touch_y - 54u) / 14u);
+                if (r >= 0 && r < 5) rt->ap_panel_cursor = r;
+            } else if (touch_click && (in->touch_y < 40u || in->touch_y > 165u)) {
+                rt->ap_panel_open = false;
+                return;
+            }
+            if (rt->ap_panel_cursor == 0) {
+                rt->ap_solo_request = true;
+                rt->ap_panel_open = false;
+            } else if (rt->ap_panel_cursor == 3) {
+                rt->ap_connect_request = true;
+                rt->ap_panel_open = false;
+            } else if (rt->ap_panel_cursor == 4) {
+                rt->ap_chat_request = true;
+            }
+        }
+        return;
+    }
+
     if (rt->options_open) {
         if (touch_click) {
-            /* Map DS touch Y across centered options modal to rows 0..7, or close if outside */
-            if (in->touch_y >= 54u && in->touch_y <= 146u) {
-                int row = (int)((in->touch_y - 54u) / 11u);
-                if (row >= 0 && row < 8) rt->options_cursor = row;
+            if (in->touch_y >= 44u && in->touch_y <= 156u) {
+                int row = (int)((in->touch_y - 44u) / 11u);
+                if (row >= 0 && row < 10) rt->options_cursor = row;
             } else {
                 rt->options_open = false;
                 return;
             }
         }
         if (pressed & PLATFORM_KEY_UP) {
-            rt->options_cursor = (rt->options_cursor + 7) % 8;
+            rt->options_cursor = (rt->options_cursor + 9) % 10;
         } else if (pressed & PLATFORM_KEY_DOWN) {
-            rt->options_cursor = (rt->options_cursor + 1) % 8;
+            rt->options_cursor = (rt->options_cursor + 1) % 10;
         } else if (pressed & PLATFORM_KEY_B) {
             rt->options_open = false;
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
@@ -700,6 +819,29 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 scene_runtime_show_toast(rt, (ok_card && ok_ini) ? "SAVED CARD & NINTENDOGS.INI!" : "SAVED CONFIG!");
                 break;
             }
+            case 8:
+                rt->options_open = false;
+                rt->ap_panel_open = true;
+                break;
+            case 9: {
+                DsRetailSaveSummary sum;
+                bool ok = ds_save_import_file("saves/nintendogs.sav", &rt->gs, &sum) ||
+                          ds_save_import_file("saves/nintendogs.dsv", &rt->gs, &sum);
+                if (ok) {
+                    char imsg[80];
+                    snprintf(imsg, sizeof(imsg), "IMPORTED DS SAVE: %u DOGS, $%u!", sum.dogs_imported, sum.cash_imported);
+                    scene_runtime_show_toast(rt, imsg);
+                    if (rt->gs.selected_dog >= 0) {
+                        int bidx = (int)rt->gs.dogs[rt->gs.selected_dog].breed_id;
+                        if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
+                        rt->dog_model_loaded = rom_load_nsbmd_model(breed_catalog_arc_path((uint8_t)bidx), &rt->dog_model);
+                    }
+                } else {
+                    scene_runtime_show_toast(rt, "PUT SAVES/NINTENDOGS.SAV OR .DSV!");
+                }
+                rt->options_open = false;
+                break;
+            }
             }
         }
         return;
@@ -747,6 +889,21 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         break;
 
     case SCENE_KENNEL_ADOPT:
+        /* Live keyboard puppy naming! */
+        if (in->text_backspace) {
+            size_t l = strlen(rt->puppy_name_input);
+            if (l > 0) rt->puppy_name_input[l - 1] = '\0';
+        }
+        for (uint8_t ci = 0; ci < in->text_len; ++ci) {
+            char ch = in->text_input[ci];
+            size_t l = strlen(rt->puppy_name_input);
+            if (((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                 (ch >= '0' && ch <= '9') || ch == ' ') &&
+                l + 1u < sizeof(rt->puppy_name_input)) {
+                rt->puppy_name_input[l] = ch;
+                rt->puppy_name_input[l + 1] = '\0';
+            }
+        }
         if (touch_click && in->touch_y >= 172u) {
             int btn = (int)(in->touch_x / 64u);
             if (btn == 0)      pressed |= PLATFORM_KEY_DOWN;
@@ -770,7 +927,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 if (rt->gs.dogs[i].active) active_cnt++;
             }
             if (active_cnt < GAME_MAX_HOME_DOGS) {
-                int slot = game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, kPuppyNames[active_cnt]);
+                const char *chosen_name = rt->puppy_name_input[0] ? rt->puppy_name_input : kPuppyNames[active_cnt];
+                int slot = game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, chosen_name);
                 if (slot >= 0) {
                     rt->gs.selected_dog = slot;
                     if (rt->companion_loaded[slot]) nsbmd_free(&rt->companion_models[slot]);
@@ -778,8 +936,10 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                         breed_catalog_arc_path((uint8_t)rt->current_breed_idx), &rt->companion_models[slot]);
                     play_retail_sfx(rt, 3, 880.0f);
                     char msg[64];
-                    snprintf(msg, sizeof(msg), "ADOPTED %s! (%d/3 DOGS)", kPuppyNames[active_cnt], active_cnt + 1);
+                    snprintf(msg, sizeof(msg), "ADOPTED %s! (%d/3 DOGS)", chosen_name, active_cnt + 1);
                     scene_runtime_show_toast(rt, msg);
+                    snprintf(rt->puppy_name_input, sizeof(rt->puppy_name_input), "%s",
+                             kPuppyNames[(active_cnt + 1) % GAME_MAX_HOME_DOGS]);
                 }
             } else {
                 scene_runtime_show_toast(rt, "HOME FULL (3/3 DOGS)!");
@@ -804,15 +964,23 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             else if (btn == 6) scene_runtime_switch(rt, SCENE_SHOP);
             else if (btn == 7) rt->options_open = true;
         }
-        if (!dock_clicked && in->touch_down && dog >= 0) {
-            if (touch_click) {
-                game_pet_dog(&rt->gs, dog, 0.9f);
-                play_retail_sfx(rt, 0, 660.0f);
-                printf("[Pet] You petted %s! (Affection=%d, TP=%u)\n",
-                       rt->gs.dogs[dog].name, rt->gs.dogs[dog].affection, rt->gs.trainer_points);
-                fflush(stdout);
+        if (!dock_clicked && dog >= 0) {
+            bool stroke_burst = adge_dog_ai_pet_stroke(&rt->dog_ai, in->touch_down, in->touch_x, in->touch_y);
+            if (touch_click || stroke_burst) {
+                game_pet_dog(&rt->gs, dog, stroke_burst ? 1.1f : 0.7f);
+                play_retail_sfx(rt, 0, stroke_burst ? 740.0f : 660.0f);
+                rt->pet_sparkle = 1.0f;
+            } else if (in->touch_down) {
+                rt->pet_sparkle = 0.8f;
             }
-            rt->pet_sparkle = 1.0f;
+            int ai_clip = adge_dog_ai_step(&rt->dog_ai, dt_sec,
+                                           rt->gs.dogs[dog].hunger,
+                                           rt->gs.dogs[dog].affection,
+                                           rt->toy_throw_timer > 0.0f,
+                                           in->touch_down);
+            if (rt->toy_throw_timer <= 0.0f && rt->pet_sparkle <= 0.2f) {
+                rt->active_anim_idx = ai_clip;
+            }
         }
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
             int dir = (pressed & PLATFORM_KEY_UP) ? 1 : -1;
@@ -856,7 +1024,10 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             DsVoiceCommand cmd = (DsVoiceCommand)rt->next_trick_idx;
             ds_mic_trigger_voice_command(ds_mic_get_state(), cmd);
             game_poll_mic_trick(&rt->gs, dog);
-            rt->active_anim_idx = (rt->active_anim_idx + 1) % 6;
+            rt->active_anim_idx = (cmd == DS_VOICE_CMD_SIT) ? 6 :
+                                  (cmd == DS_VOICE_CMD_LIE_DOWN) ? 7 :
+                                  (cmd == DS_VOICE_CMD_ROLL_OVER) ? 8 :
+                                  ((rt->active_anim_idx + 1) % 9);
             rt->pet_sparkle = 1.0f;
             printf("[No-Mic Trick] Command '%s' performed! (Level=%u/3, TP=%u)\n",
                    ds_voice_command_name(cmd),
@@ -920,13 +1091,21 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
             int dog = rt->gs.selected_dog;
             if (dog >= 0) {
-                /* Timing accuracy score: 100 at center (0.5), tapering toward edges */
+                /* Timing accuracy score: 100 at center (0.5), tapering toward edges.
+                 * Obedience Trial adds a trick mastery bonus (+4 per learned trick level). */
                 float dist = fabsf(rt->contest_meter_phase - 0.5f);
                 int score = (int)(100.0f - dist * 160.0f);
+                GameContestType ct = (GameContestType)(rt->selected_contest % GAME_CONTEST_COUNT);
+                if (ct == GAME_CONTEST_OBEDIENCE) {
+                    int trick_sum = 0;
+                    for (int t = 0; t < GAME_TRICK_COUNT; ++t) trick_sum += rt->gs.dogs[dog].trick_level[t];
+                    score += trick_sum * 4;
+                    if (score > 100) score = 100;
+                }
                 if (score < 10) score = 10;
 
                 rt->toy_throw_timer = 2.5f;
-                GameContestType ct = (GameContestType)(rt->selected_contest % GAME_CONTEST_COUNT);
+                if (ct == GAME_CONTEST_AGILITY) rt->active_anim_idx = 1; /* jump_a hurdle */
                 int cls = 0;
                 while (cls < GAME_CLASS_CHAMPIONSHIP && rt->gs.trophies[ct][cls] >= 2) cls++;
                 GameContestResult cr = game_enter_contest(&rt->gs, dog, ct, (GameContestClass)cls, score);

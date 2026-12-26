@@ -1,6 +1,7 @@
 #ifndef NINTENDOGS_GAME_ADGE_DECOMP_H
 #define NINTENDOGS_GAME_ADGE_DECOMP_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -25,10 +26,43 @@ typedef struct AdgeOverlayMeta {
     const char *primary_field_nsbmd;
 } AdgeOverlayMeta;
 
+/* ov003 Home Room Dog AI Behavior State Machine */
+typedef enum AdgeDogAiState {
+    ADGE_DOG_AI_IDLE = 0,
+    ADGE_DOG_AI_WANDER,
+    ADGE_DOG_AI_SIT_WAIT,
+    ADGE_DOG_AI_HAPPY_JUMP,
+    ADGE_DOG_AI_PLAY_EXCITED,
+    ADGE_DOG_AI_LIE_REST
+} AdgeDogAiState;
+
+typedef struct AdgeDogAi {
+    AdgeDogAiState state;
+    float state_timer;
+    float target_yaw_deg;
+    float current_yaw_deg;
+    float pet_stroke_accum;
+    uint16_t last_touch_x;
+    uint16_t last_touch_y;
+    bool was_touching;
+    uint32_t rng_state;
+} AdgeDogAi;
+
 const AdgeOverlayMeta *adge_get_overlay_meta(uint32_t overlay_id);
 
 /* Retail ADGE linear-congruential RNG helper (deterministic 32-bit state). */
 uint32_t adge_rng_next(uint32_t *state);
+
+/* Dog AI lifecycle & per-frame tick (returns recommended NSBCA clip index 0..8). */
+void adge_dog_ai_init(AdgeDogAi *ai, uint32_t seed);
+int  adge_dog_ai_step(AdgeDogAi *ai, float dt_sec, int hunger, int affection,
+                      bool toy_active, bool being_petted);
+
+/* Petting stroke physics: returns true when a continuous gentle stylus/mouse stroke
+ * completes a happiness burst (rewards affection & sparkle). */
+bool adge_dog_ai_pet_stroke(AdgeDogAi *ai, bool touch_down, uint16_t tx, uint16_t ty);
+
+const char *adge_dog_ai_state_name(AdgeDogAiState st);
 
 #ifdef __cplusplus
 }

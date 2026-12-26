@@ -2,6 +2,7 @@
 #include "ds_2d.h"
 #include "ds_3d.h"
 #include "ds_audio.h"
+#include "ds_save_compat.h"
 #include "editions.h"
 #include "game_boot.h"
 #include "nds_rom.h"
@@ -63,6 +64,7 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     if (!platform_app_poll(ctx->app)) {
         return FALSE;
     }
+    platform_app_get_size(ctx->app, &ctx->width, &ctx->height);
 
     uint64_t now = platform_time_us();
     double dt = (ctx->last_time_us > 0) ? ((double)(now - ctx->last_time_us) / 1000000.0) : (1.0 / 60.0);
@@ -81,6 +83,41 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         rom_load_sdat_sseq((uint32_t)ctx->active_sseq_idx, &g_bgm_player);
     }
 #ifdef NINTENDOGS_AP
+    if (ctx->runtime.ap_solo_request) {
+        ctx->runtime.ap_solo_request = false;
+        if (!ctx->ap) ctx->ap = ap_bridge_create(&ctx->runtime.gs);
+        if (ctx->ap && ap_bridge_start_solo(ctx->ap, (uint64_t)(now & 0xFFFFFFULL))) {
+            scene_runtime_show_toast(&ctx->runtime, "AP PLAY SOLO STARTED!");
+        }
+    }
+    if (ctx->runtime.ap_connect_request) {
+        ctx->runtime.ap_connect_request = false;
+        if (!ctx->ap) ctx->ap = ap_bridge_create(&ctx->runtime.gs);
+        char host[64] = "archipelago.gg";
+        uint16_t port = 38281;
+        const char *colon = strchr(ctx->runtime.ap_host_input, ':');
+        if (colon) {
+            size_t hlen = (size_t)(colon - ctx->runtime.ap_host_input);
+            if (hlen >= sizeof(host)) hlen = sizeof(host) - 1;
+            memcpy(host, ctx->runtime.ap_host_input, hlen);
+            host[hlen] = '\0';
+            port = (uint16_t)strtoul(colon + 1, NULL, 10);
+        } else if (ctx->runtime.ap_host_input[0]) {
+            snprintf(host, sizeof(host), "%s", ctx->runtime.ap_host_input);
+        }
+        bool ok = ctx->ap && ap_bridge_connect_live(ctx->ap, host, port,
+                                                    ctx->runtime.ap_slot_input, "", false);
+        scene_runtime_show_toast(&ctx->runtime, ok ? "CONNECTED TO AP SERVER!" : "AP CONNECT FAILED!");
+    }
+    if (ctx->runtime.ap_chat_request) {
+        ctx->runtime.ap_chat_request = false;
+        if (ctx->ap) {
+            ap_bridge_send_chat(ctx->ap, ctx->runtime.ap_chat_input);
+            scene_runtime_show_toast(&ctx->runtime, ctx->runtime.ap_chat_input);
+        } else {
+            scene_runtime_show_toast(&ctx->runtime, "CONNECT OR START SOLO FIRST!");
+        }
+    }
     if (ctx->ap) {
         if (ctx->runtime.ap_hint_requested) {
             ap_bridge_request_hint(ctx->ap, "Flying Disc");
@@ -93,6 +130,13 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
                                  ahs.disc_permits, ahs.agility_permits,
                                  ahs.obedience_permits, ahs.checked_locations,
                                  ahs.goal_done);
+    }
+#else
+    if (ctx->runtime.ap_solo_request || ctx->runtime.ap_connect_request || ctx->runtime.ap_chat_request) {
+        ctx->runtime.ap_solo_request = false;
+        ctx->runtime.ap_connect_request = false;
+        ctx->runtime.ap_chat_request = false;
+        scene_runtime_show_toast(&ctx->runtime, "BUILD WITH -DNINTENDOGS_AP=ON FOR AP!");
     }
 #endif
 
@@ -142,6 +186,7 @@ static void list_nitrofs_dir(const NdsRom *rom, const char *dir_path) {
 
 int main(int argc, char **argv) {
     const char *rom_path = "assets/nintendogs-dachshund-usa.nds";
+    const char *import_save_path = NULL;
     const char *list_fs_path = NULL;
     bool headless = false;
     u32 max_frames = 0;
@@ -161,6 +206,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
             rom_path = argv[++i];
+        } else if (strcmp(argv[i], "--import-save") == 0 && i + 1 < argc) {
+            import_save_path = argv[++i];
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = true;
             if (max_frames == 0) max_frames = 5;
@@ -210,6 +257,12 @@ int main(int argc, char **argv) {
         }
     } else {
         printf("No retail .nds ROM found at '%s' (supply your own dump to boot).\n", rom_path);
+        platform_app_show_notice(
+            headless,
+            "Nintendogs Decrypted - Retail ROM Needed",
+            "No retail Nintendo DS ROM was found at assets/nintendogs-dachshund-usa.nds.\n\n"
+            "Place your own legal Nintendogs .nds dump in the assets/ folder (or pass --rom <path.nds>).\n"
+            "Continuing in clean-room fallback mode.");
         if (list_fs_path) return 1;
     }
 
@@ -242,11 +295,11 @@ int main(int argc, char **argv) {
         FS_HostMountRom(rom);
         RomSceneSummary rs = rom_load_title_scene();
         bool bgm_ok = rom_load_sdat_sseq(0, &g_bgm_player);
-        printf("Retail Assets: title_00=%s (%u colors), title_bg_00=%s (%u colors), sound_data.sdat=%s (%u FAT, BGM SEQ[0]=%s)\n",
+        printf("Retail Assets: title_00=%s (%u colors), title_bg_00=%s (%u colors), sound_data.sdat=%s (%u FAT, BGM SEQ[0]=%s, SBNK=%u inst)\n",
                rs.title_main_loaded ? "OK" : "N/A", rs.title_main_colors,
                rs.title_sub_loaded ? "OK" : "N/A", rs.title_sub_colors,
                rs.sdat_loaded ? "OK" : "N/A", rs.sdat_fat_entries,
-               bgm_ok ? "OK" : "N/A");
+               bgm_ok ? "OK" : "N/A", g_bgm_player.instruments_loaded);
     }
     pc_options_apply(&pc_cfg, cfg.width, cfg.height);
 
@@ -258,6 +311,15 @@ int main(int argc, char **argv) {
     ctx.rom_mounted = (rom != NULL);
     pc_pacer_init(&ctx.pacer);
     scene_runtime_init(&ctx.runtime, rom != NULL);
+    if (import_save_path) {
+        DsRetailSaveSummary ssum;
+        if (ds_save_import_file(import_save_path, &ctx.runtime.gs, &ssum)) {
+            printf("[Save] Imported retail DS save '%s': %u dogs, Cash=$%u, TP=%u\n",
+                   import_save_path, ssum.dogs_imported, ssum.cash_imported, ssum.tp_imported);
+        } else {
+            printf("[Save] Could not import '%s'.\n", import_save_path);
+        }
+    }
 #ifdef NINTENDOGS_AP
     if (ap_solo) {
         ctx.ap = ap_bridge_create(&ctx.runtime.gs);

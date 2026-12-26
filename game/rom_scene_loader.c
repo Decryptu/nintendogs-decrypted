@@ -222,6 +222,16 @@ bool rom_load_nsbca_from_narc(const char *narc_path, uint32_t subfile_idx, Nsbca
     return ok;
 }
 
+bool rom_load_nsbca_file(const char *nitrofs_path, NsbcaAnim *out_anim) {
+    if (!nitrofs_path || !out_anim) return false;
+    size_t sz = 0;
+    uint8_t *buf = read_nitrofs_file_alloc(nitrofs_path, &sz);
+    if (!buf) return false;
+    bool ok = nsbca_load_from_memory(buf, sz, out_anim);
+    free(buf);
+    return ok;
+}
+
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
                         int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate) {
     size_t sdat_sz = 0;
@@ -257,6 +267,9 @@ bool rom_load_sdat_sseq(uint32_t seq_idx, SseqPlayer *out_player) {
         ds_sdat_get_seq_fat_id(sdat, sdat_sz, &info, seq_idx, &fat_id) &&
         ds_sdat_get_fat_entry(sdat, sdat_sz, &info, fat_id, &fe)) {
         ok = sseq_player_load(out_player, sdat + fe.offset, fe.size);
+        if (ok) {
+            sseq_player_load_sbnk_from_sdat(out_player, sdat, sdat_sz, seq_idx);
+        }
     }
 
     free(sdat);

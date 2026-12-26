@@ -1,5 +1,6 @@
 #include "platform_app.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -11,6 +12,12 @@
 #include <mmsystem.h>
 #else
 #include <unistd.h>
+#if defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
+#include <GL/glx.h>
+#endif
 #endif
 
 struct PlatformApp {
@@ -43,6 +50,15 @@ struct PlatformApp {
     WAVEHDR mic_hdr[2];
     int16_t mic_buf[2][512];
     bool mic_open;
+#else
+    int client_w;
+    int client_h;
+#if defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+    Display *x_dpy;
+    Window x_win;
+    GLXContext x_glx;
+    Atom x_wm_delete;
+#endif
 #endif
 };
 
@@ -166,6 +182,19 @@ static LRESULT CALLBACK platform_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 app->input.keys_held &= (uint16_t)~map_vk_to_ds_key(wp);
             }
             return 0;
+        case WM_CHAR:
+            if (app) {
+                unsigned int ch = (unsigned int)wp;
+                if (ch == 8u) {
+                    app->input.text_backspace = true;
+                } else if (ch == 13u) {
+                    app->input.text_enter = true;
+                } else if (ch >= 32u && ch <= 126u && app->input.text_len < sizeof(app->input.text_input) - 1u) {
+                    app->input.text_input[app->input.text_len++] = (char)ch;
+                    app->input.text_input[app->input.text_len] = '\0';
+                }
+            }
+            return 0;
         case WM_LBUTTONDOWN:
             if (app) {
                 update_touch_from_mouse(app, (short)LOWORD(lp), (short)HIWORD(lp), true);
@@ -249,6 +278,38 @@ PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
             }
         }
     }
+#else
+    app->client_w = app->cfg.width;
+    app->client_h = app->cfg.height;
+#if defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+    if (!app->cfg.headless) {
+        app->x_dpy = XOpenDisplay(NULL);
+        if (app->x_dpy) {
+            int screen = DefaultScreen(app->x_dpy);
+            int attribs[] = { GLX_RGBA, GLX_DEPTH_SIZE, 24, GLX_DOUBLEBUFFER, None };
+            XVisualInfo *vi = glXChooseVisual(app->x_dpy, screen, attribs);
+            if (vi) {
+                Colormap cmap = XCreateColormap(app->x_dpy, RootWindow(app->x_dpy, vi->screen), vi->visual, AllocNone);
+                XSetWindowAttributes swa;
+                swa.colormap = cmap;
+                swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask |
+                                 ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
+                                 StructureNotifyMask;
+                app->x_win = XCreateWindow(app->x_dpy, RootWindow(app->x_dpy, vi->screen),
+                                           0, 0, (unsigned)app->cfg.width, (unsigned)app->cfg.height,
+                                           0, vi->depth, InputOutput, vi->visual,
+                                           CWColormap | CWEventMask, &swa);
+                XStoreName(app->x_dpy, app->x_win, app->cfg.title);
+                app->x_wm_delete = XInternAtom(app->x_dpy, "WM_DELETE_WINDOW", False);
+                XSetWMProtocols(app->x_dpy, app->x_win, &app->x_wm_delete, 1);
+                XMapWindow(app->x_dpy, app->x_win);
+                app->x_glx = glXCreateContext(app->x_dpy, vi, NULL, GL_TRUE);
+                if (app->x_glx) glXMakeCurrent(app->x_dpy, app->x_win, app->x_glx);
+                XFree(vi);
+            }
+        }
+    }
+#endif
 #endif
     return app;
 }
@@ -257,6 +318,7 @@ void platform_app_destroy(PlatformApp *app) {
     if (!app) {
         return;
     }
+    platform_app_mic_stop(app);
     platform_app_audio_stop(app);
 #ifdef _WIN32
     if (app->hglrc) {
@@ -269,6 +331,15 @@ void platform_app_destroy(PlatformApp *app) {
     if (app->hwnd) {
         DestroyWindow(app->hwnd);
     }
+#elif defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+    if (app->x_dpy) {
+        if (app->x_glx) {
+            glXMakeCurrent(app->x_dpy, None, NULL);
+            glXDestroyContext(app->x_dpy, app->x_glx);
+        }
+        if (app->x_win) XDestroyWindow(app->x_dpy, app->x_win);
+        XCloseDisplay(app->x_dpy);
+    }
 #endif
     free(app);
 }
@@ -277,6 +348,10 @@ bool platform_app_poll(PlatformApp *app) {
     if (!app || app->should_quit) {
         return false;
     }
+    app->input.text_len = 0;
+    app->input.text_input[0] = '\0';
+    app->input.text_backspace = false;
+    app->input.text_enter = false;
 #ifdef _WIN32
     if (!app->cfg.headless && app->hwnd) {
         MSG msg;
@@ -306,6 +381,50 @@ bool platform_app_poll(PlatformApp *app) {
             }
         }
     }
+#elif defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+    if (!app->cfg.headless && app->x_dpy) {
+        while (XPending(app->x_dpy) > 0) {
+            XEvent ev;
+            XNextEvent(app->x_dpy, &ev);
+            if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == app->x_wm_delete) {
+                app->should_quit = true;
+            } else if (ev.type == ConfigureNotify) {
+                app->client_w = ev.xconfigure.width;
+                app->client_h = ev.xconfigure.height;
+            } else if (ev.type == KeyPress) {
+                char buf[8] = {0};
+                KeySym ks = 0;
+                int n = XLookupString(&ev.xkey, buf, sizeof(buf) - 1, &ks, NULL);
+                if (ks == XK_Escape) app->should_quit = true;
+                else if (ks == XK_BackSpace) app->input.text_backspace = true;
+                else if (ks == XK_Return) { app->input.text_enter = true; app->input.keys_held |= PLATFORM_KEY_START; }
+                else if (ks == XK_Up) app->input.keys_held |= PLATFORM_KEY_UP;
+                else if (ks == XK_Down) app->input.keys_held |= PLATFORM_KEY_DOWN;
+                else if (ks == XK_Left) app->input.keys_held |= PLATFORM_KEY_LEFT;
+                else if (ks == XK_Right) app->input.keys_held |= PLATFORM_KEY_RIGHT;
+                else if (n == 1 && buf[0] >= 32 && buf[0] <= 126 &&
+                         app->input.text_len < sizeof(app->input.text_input) - 1u) {
+                    app->input.text_input[app->input.text_len++] = buf[0];
+                    app->input.text_input[app->input.text_len] = '\0';
+                }
+            } else if (ev.type == KeyRelease) {
+                KeySym ks = XLookupKeysym(&ev.xkey, 0);
+                if (ks == XK_Return) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_START;
+                else if (ks == XK_Up) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_UP;
+                else if (ks == XK_Down) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_DOWN;
+                else if (ks == XK_Left) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_LEFT;
+                else if (ks == XK_Right) app->input.keys_held &= (uint16_t)~PLATFORM_KEY_RIGHT;
+            } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
+                app->input.touch_down = true;
+                if (app->client_w > 0 && app->client_h > 0) {
+                    app->input.touch_x = (uint16_t)((ev.xbutton.x * 256) / app->client_w);
+                    app->input.touch_y = (uint16_t)((ev.xbutton.y * 192) / app->client_h);
+                }
+            } else if (ev.type == ButtonRelease && ev.xbutton.button == Button1) {
+                app->input.touch_down = false;
+            }
+        }
+    }
 #endif
     return !app->should_quit;
 }
@@ -318,7 +437,31 @@ void platform_app_present(PlatformApp *app) {
     if (app->hdc) {
         SwapBuffers(app->hdc);
     }
+#elif defined(__linux__) && defined(NINTENDOGS_HAVE_X11)
+    if (app->x_dpy && app->x_win) {
+        glXSwapBuffers(app->x_dpy, app->x_win);
+    }
 #endif
+}
+
+void platform_app_get_size(const PlatformApp *app, int *out_w, int *out_h) {
+    if (!app) return;
+    if (out_w) *out_w = (app->client_w > 0) ? app->client_w : app->cfg.width;
+    if (out_h) *out_h = (app->client_h > 0) ? app->client_h : app->cfg.height;
+}
+
+void platform_app_show_notice(bool headless, const char *title, const char *body) {
+    if (!title) title = "Nintendogs Decrypted";
+    if (!body) body = "";
+#ifdef _WIN32
+    if (!headless) {
+        MessageBoxA(NULL, body, title, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+#else
+    (void)headless;
+#endif
+    fprintf(stderr, "[%s] %s\n", title, body);
 }
 
 #ifdef _WIN32

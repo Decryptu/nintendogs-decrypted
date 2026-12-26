@@ -30,6 +30,18 @@ static void test_adge_decomp_helpers(void) {
     uint32_t r1 = adge_rng_next(&s);
     uint32_t r2 = adge_rng_next(&s);
     CHECK(r1 != r2);
+
+    /* Verify ADGE Home Room Dog AI state machine & petting stroke velocity physics */
+    AdgeDogAi ai;
+    adge_dog_ai_init(&ai, 777u);
+    int clip = adge_dog_ai_step(&ai, 0.016f, 80, 120, false, true);
+    CHECK(ai.state == ADGE_DOG_AI_HAPPY_JUMP && clip == 1);
+    bool burst = false;
+    for (uint16_t x = 40; x <= 140; x += 10) {
+        if (adge_dog_ai_pet_stroke(&ai, true, x, 96u)) burst = true;
+    }
+    CHECK(burst);
+    adge_dog_ai_pet_stroke(&ai, false, 0, 0);
 }
 
 static void test_nsbca_synthetic(void) {
@@ -63,6 +75,12 @@ static void test_nsbca_synthetic(void) {
     float y = 0.0f, z = 0.0f;
     nsbca_sample_root(&anim, 15.0f, &y, &z);
     CHECK(y > 0.05f);
+
+    /* Verify per-bone matrix sampling returns valid identity/rest matrix cleanly */
+    float rest[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2.5f,0,1};
+    float out_m[16];
+    nsbca_sample_node_matrix(&anim, 0, 10.0f, rest, out_m);
+    CHECK(fabsf(out_m[15] - 1.0f) < 1e-4f);
     nsbca_free(&anim);
 }
 

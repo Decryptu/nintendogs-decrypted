@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "adge_decomp.h"
 #include "gameplay.h"
 #include "nsbca.h"
 #include "nsbmd.h"
@@ -42,8 +43,8 @@ typedef struct SceneRuntime {
     NsbmdModel companion_models[GAME_MAX_HOME_DOGS];
     bool room_model_loaded;
     NsbmdModel room_model;
-    bool dog_anims_loaded[6];
-    NsbcaAnim dog_anims[6]; /* Keep[4..9]: hop_h, jump_a..jump_e */
+    bool dog_anims_loaded[9];
+    NsbcaAnim dog_anims[9]; /* 0..5: Keep[4..9] hop/jump, 6=sit, 7=down, 8=lie */
     int active_anim_idx;
     bool toy_model_loaded;
     NsbmdModel toy_model;
@@ -65,14 +66,30 @@ typedef struct SceneRuntime {
     int current_room_idx;
     int shop_preview_room;
     int menu_cursor;
+    AdgeDogAi dog_ai;
 
-    /* In-game PC Options / QoL / No-Mic Trick Picker overlay */
+    /* In-game PC Options / QoL / No-Mic Trick Picker / AP Connect overlay */
     bool options_open;
     int options_cursor;
     bool bgm_muted;
     bool bgm_mute_dirty;
     int requested_sseq_idx;
     bool ap_hint_requested;
+
+    /* Live puppy naming input (Kennel) */
+    char puppy_name_input[16];
+
+    /* In-game Archipelago Connect / Play Solo / Room Chat panel */
+    bool ap_panel_open;
+    int ap_panel_cursor;
+    char ap_host_input[48];
+    char ap_slot_input[24];
+    char ap_chat_input[48];
+    bool ap_solo_request;
+    bool ap_connect_request;
+    bool ap_chat_request;
+    char ap_log[4][96];
+    int ap_log_count;
 
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];

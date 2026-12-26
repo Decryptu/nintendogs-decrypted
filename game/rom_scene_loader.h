@@ -31,6 +31,9 @@ bool rom_load_nsbmd_model(const char *nitrofs_path, NsbmdModel *out_model);
 /* Load a Nitro NSBCA animation from a NARC subfile (e.g. /Dog/Anm/Keep.narc subfile 4 = 'hop_h'). */
 bool rom_load_nsbca_from_narc(const char *narc_path, uint32_t subfile_idx, NsbcaAnim *out_anim);
 
+/* Load a standalone Nitro NSBCA animation directly from NitroFS (e.g. /Dog/Anm/Load/A_L_sit_a.nsbca). */
+bool rom_load_nsbca_file(const char *nitrofs_path, NsbcaAnim *out_anim);
+
 /* Extract and decode a real SWAV audio sample from /Audio/sound_data.sdat (caller frees *out_pcm). */
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
                         int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate);

@@ -86,9 +86,16 @@ bool ds_sdat_get_swar_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *
 uint32_t ds_sdat_get_seq_count(const uint8_t *buf, size_t size, const DsSdatInfo *info);
 bool ds_sdat_get_seq_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *info,
                             uint32_t seq_idx, uint32_t *out_fat_id);
+bool ds_sdat_get_seq_bank_id(const uint8_t *buf, size_t size, const DsSdatInfo *info,
+                             uint32_t seq_idx, uint16_t *out_bank_id);
+bool ds_sdat_get_bank_info(const uint8_t *buf, size_t size, const DsSdatInfo *info,
+                           uint32_t bank_idx, uint32_t *out_sbnk_fat_id, uint16_t out_swar_ids[4]);
 uint32_t ds_swar_get_sample_count(const uint8_t *swar, size_t swar_size);
 bool ds_swar_decode_sample(const uint8_t *swar, size_t swar_size, uint32_t sample_idx,
                            int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate);
+bool ds_swar_decode_sample_ex(const uint8_t *swar, size_t swar_size, uint32_t sample_idx,
+                              int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate,
+                              bool *out_loop, uint32_t *out_loop_start);
 size_t ds_decode_ima_adpcm(const uint8_t *src, size_t src_bytes, int16_t *dst_pcm, size_t max_samples);
 
 /* 16-channel mixer */

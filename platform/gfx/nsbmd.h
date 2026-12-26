@@ -9,6 +9,8 @@
 extern "C" {
 #endif
 
+struct NsbcaAnim;
+
 typedef struct NsbmdVertex {
     float x, y, z;
     float nx, ny, nz;
@@ -47,6 +49,13 @@ typedef struct NsbmdModel {
 
     NsbmdTexture *textures;
     uint32_t texture_count;
+
+    /* Skeletal hierarchy & bind-pose data for live per-bone NSBCA skinning */
+    uint8_t node_count;
+    float node_rest_local[64][16];
+    float inv_bind_pose[32][16];
+    uint8_t *sbc_bytes;
+    uint32_t sbc_size;
 } NsbmdModel;
 
 /* Parse a Nitro NSBMD (BMD0) buffer (containing MDL0 + optional TEX0) into a triangle-list mesh. */
@@ -54,6 +63,10 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out);
 
 /* Free all CPU/GPU allocations owned by an NsbmdModel. */
 void nsbmd_free(NsbmdModel *model);
+
+/* Evaluate 32 per-bone skinning delta matrices (anim_world * inv_bind) for a given NSBCA frame. */
+void nsbmd_compute_skin_matrices(const NsbmdModel *model, const struct NsbcaAnim *anim,
+                                 float frame_f, float out_skin[32][16]);
 
 /* Render an NsbmdModel into the current OpenGL context with a 3D transform & camera. */
 void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
@@ -64,6 +77,12 @@ void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
 void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
                             float aspect, float yaw_deg, float pitch_deg, float zoom,
                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth);
+
+/* Render an NsbmdModel with full 30-bone NSBCA skeletal keyframe skinning! */
+void nsbmd_draw_gl_with_anim(NsbmdModel *model, const struct NsbcaAnim *anim, float frame_f,
+                             int vp_x, int vp_y, int vp_w, int vp_h,
+                             float aspect, float yaw_deg, float pitch_deg, float zoom,
+                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth);
 
 #ifdef __cplusplus
 }

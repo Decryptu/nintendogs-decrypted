@@ -1,4 +1,5 @@
 #include "nsbmd.h"
+#include "nsbca.h"
 #include "ds_2d.h"
 
 #include <math.h>
@@ -239,8 +240,118 @@ static void decode_node_srt(const uint8_t *p, size_t max_len, NsbMat4 *out) {
     out->m[12] = tx;             out->m[13] = ty;             out->m[14] = tz;             out->m[15] = 1.0f;
 }
 
+/* Invert a general 4x4 affine matrix (column-major). Falls back to identity if singular. */
+static void nsb_mat4_invert_affine(NsbMat4 *out, const NsbMat4 *in) {
+    const float *m = in->m;
+    float a00 = m[0], a01 = m[4], a02 = m[8];
+    float a10 = m[1], a11 = m[5], a12 = m[9];
+    float a20 = m[2], a21 = m[6], a22 = m[10];
+
+    float c00 =  (a11 * a22 - a12 * a21);
+    float c01 = -(a10 * a22 - a12 * a20);
+    float c02 =  (a10 * a21 - a11 * a20);
+    float c10 = -(a01 * a22 - a02 * a21);
+    float c11 =  (a00 * a22 - a02 * a20);
+    float c12 = -(a00 * a21 - a01 * a20);
+    float c20 =  (a01 * a12 - a02 * a11);
+    float c21 = -(a00 * a12 - a02 * a10);
+    float c22 =  (a00 * a11 - a01 * a10);
+
+    float det = a00 * c00 + a01 * c01 + a02 * c02;
+    if (fabsf(det) < 1e-7f) {
+        nsb_mat4_identity(out);
+        return;
+    }
+    float inv_det = 1.0f / det;
+    NsbMat4 r;
+    r.m[0] = c00 * inv_det; r.m[4] = c10 * inv_det; r.m[8]  = c20 * inv_det;
+    r.m[1] = c01 * inv_det; r.m[5] = c11 * inv_det; r.m[9]  = c21 * inv_det;
+    r.m[2] = c02 * inv_det; r.m[6] = c12 * inv_det; r.m[10] = c22 * inv_det;
+    r.m[3] = 0.0f;          r.m[7] = 0.0f;          r.m[11] = 0.0f;
+
+    float tx = m[12], ty = m[13], tz = m[14];
+    r.m[12] = -(r.m[0] * tx + r.m[4] * ty + r.m[8]  * tz);
+    r.m[13] = -(r.m[1] * tx + r.m[5] * ty + r.m[9]  * tz);
+    r.m[14] = -(r.m[2] * tx + r.m[6] * ty + r.m[10] * tz);
+    r.m[15] = 1.0f;
+    *out = r;
+}
+
+static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
+                                       const NsbMat4 *node_local, int node_cnt,
+                                       NsbMat4 mtx_stack[32]) {
+    for (int i = 0; i < 32; ++i) nsb_mat4_identity(&mtx_stack[i]);
+    if (!sbc || sbc_max == 0u) return 0u;
+
+    NsbMat4 cur;
+    nsb_mat4_identity(&cur);
+    size_t pos = 0;
+    while (pos < sbc_max) {
+        uint8_t cmd = sbc[pos++];
+        uint8_t op = cmd & 0x1Fu;
+        uint8_t opt = (cmd >> 5) & 7u;
+        if (op == 0x01u) break;
+        switch (op) {
+        case 0x00u: break;
+        case 0x02u: pos += 2u; break;
+        case 0x03u:
+            if (pos < sbc_max) {
+                uint8_t idx = sbc[pos++] & 31u;
+                cur = mtx_stack[idx];
+            }
+            break;
+        case 0x04u: pos += 1u; break;
+        case 0x05u: pos += 1u; break;
+        case 0x06u: { /* NODEDESC: node_id, parent_id, dummy, [dest_idx], [src_idx] */
+            if (pos + 3u > sbc_max) { pos = sbc_max; break; }
+            uint8_t node_id = sbc[pos++];
+            pos += 2u; /* parent_id, flags */
+            int dest_idx = -1, src_idx = -1;
+            if (opt & 1u) { if (pos < sbc_max) dest_idx = (int)(sbc[pos++] & 31u); }
+            if (opt & 2u) { if (pos < sbc_max) src_idx  = (int)(sbc[pos++] & 31u); }
+            if (src_idx >= 0) cur = mtx_stack[src_idx];
+            if (node_id < node_cnt) {
+                NsbMat4 next;
+                nsb_mat4_mul(&next, &cur, &node_local[node_id]);
+                cur = next;
+            }
+            if (dest_idx >= 0) mtx_stack[dest_idx] = cur;
+            break;
+        }
+        case 0x07u:
+        case 0x08u:
+            pos += 1u;
+            if (opt & 1u) pos += 1u;
+            if (opt & 2u) pos += 1u;
+            break;
+        case 0x09u: { /* NODEMIX: dest_idx, num_weights, {src_idx, inv_idx, weight}... */
+            if (pos + 2u > sbc_max) { pos = sbc_max; break; }
+            uint8_t dest_idx = sbc[pos++] & 31u;
+            uint8_t num_w = sbc[pos++];
+            if (pos + (size_t)num_w * 3u > sbc_max) { pos = sbc_max; break; }
+            NsbMat4 blended;
+            memset(&blended, 0, sizeof(blended));
+            for (uint8_t k = 0; k < num_w; ++k) {
+                uint8_t src = sbc[pos++] & 31u;
+                pos++; /* inv_idx */
+                float w = (float)sbc[pos++] / 256.0f;
+                for (int e = 0; e < 16; ++e) blended.m[e] += mtx_stack[src].m[e] * w;
+            }
+            blended.m[15] = 1.0f;
+            mtx_stack[dest_idx] = blended;
+            break;
+        }
+        case 0x0Bu: break;
+        case 0x0Cu: pos += 2u; break;
+        case 0x0Du: pos += 2u; break;
+        default: pos = sbc_max; break;
+        }
+    }
+    return pos;
+}
+
 static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t sbc_off,
-                                   NsbMat4 mtx_stack[32]) {
+                                   NsbMat4 mtx_stack[32], NsbmdModel *out_model) {
     for (int i = 0; i < 32; ++i) nsb_mat4_identity(&mtx_stack[i]);
     if (!mbase || mrem <= 0x40u) return;
 
@@ -258,73 +369,29 @@ static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t s
         } else {
             nsb_mat4_identity(&node_local[i]);
         }
+        if (out_model) {
+            memcpy(out_model->node_rest_local[i], node_local[i].m, sizeof(float) * 16u);
+        }
+    }
+    if (out_model) {
+        out_model->node_count = (uint8_t)node_cnt;
     }
 
-    /* Evaluate SBC NODEDESC (0x06) and NODEMIX (0x09) to populate mtx_stack[0..31] */
     if (sbc_off >= mrem) return;
-    NsbMat4 cur;
-    nsb_mat4_identity(&cur);
-    size_t pos = sbc_off;
-    while (pos < mrem) {
-        uint8_t cmd = mbase[pos++];
-        uint8_t op = cmd & 0x1Fu;
-        uint8_t opt = (cmd >> 5) & 7u;
-        if (op == 0x01u) break;
-        switch (op) {
-        case 0x00u: break;
-        case 0x02u: pos += 2u; break;
-        case 0x03u:
-            if (pos < mrem) {
-                uint8_t idx = mbase[pos++] & 31u;
-                cur = mtx_stack[idx];
+    size_t sbc_used = evaluate_sbc_with_locals(mbase + sbc_off, mrem - sbc_off,
+                                               node_local, node_cnt, mtx_stack);
+    if (out_model) {
+        if (sbc_used > 0u) {
+            out_model->sbc_bytes = (uint8_t *)malloc(sbc_used);
+            if (out_model->sbc_bytes) {
+                memcpy(out_model->sbc_bytes, mbase + sbc_off, sbc_used);
+                out_model->sbc_size = (uint32_t)sbc_used;
             }
-            break;
-        case 0x04u: pos += 1u; break;
-        case 0x05u: pos += 1u; break;
-        case 0x06u: { /* NODEDESC: node_id, parent_id, dummy, [dest_idx], [src_idx] */
-            if (pos + 3u > mrem) { pos = mrem; break; }
-            uint8_t node_id = mbase[pos++];
-            pos += 2u; /* parent_id, flags */
-            int dest_idx = -1, src_idx = -1;
-            if (opt & 1u) { if (pos < mrem) dest_idx = (int)(mbase[pos++] & 31u); }
-            if (opt & 2u) { if (pos < mrem) src_idx  = (int)(mbase[pos++] & 31u); }
-            if (src_idx >= 0) cur = mtx_stack[src_idx];
-            if (node_id < node_cnt) {
-                NsbMat4 next;
-                nsb_mat4_mul(&next, &cur, &node_local[node_id]);
-                cur = next;
-            }
-            if (dest_idx >= 0) mtx_stack[dest_idx] = cur;
-            break;
         }
-        case 0x07u:
-        case 0x08u:
-            pos += 1u;
-            if (opt & 1u) pos += 1u;
-            if (opt & 2u) pos += 1u;
-            break;
-        case 0x09u: { /* NODEMIX: dest_idx, num_weights, {src_idx, inv_idx, weight}... */
-            if (pos + 2u > mrem) { pos = mrem; break; }
-            uint8_t dest_idx = mbase[pos++] & 31u;
-            uint8_t num_w = mbase[pos++];
-            if (pos + (size_t)num_w * 3u > mrem) { pos = mrem; break; }
-            /* Blend weighted rest-pose bone matrices */
-            NsbMat4 blended;
-            memset(&blended, 0, sizeof(blended));
-            for (uint8_t k = 0; k < num_w; ++k) {
-                uint8_t src = mbase[pos++] & 31u;
-                pos++; /* inv_idx */
-                float w = (float)mbase[pos++] / 256.0f;
-                for (int e = 0; e < 16; ++e) blended.m[e] += mtx_stack[src].m[e] * w;
-            }
-            blended.m[15] = 1.0f;
-            mtx_stack[dest_idx] = blended;
-            break;
-        }
-        case 0x0Bu: break;
-        case 0x0Cu: pos += 2u; break;
-        case 0x0Du: pos += 2u; break;
-        default: pos = mrem; break;
+        for (int b = 0; b < 32; ++b) {
+            NsbMat4 inv;
+            nsb_mat4_invert_affine(&inv, &mtx_stack[b]);
+            memcpy(out_model->inv_bind_pose[b], inv.m, sizeof(float) * 16u);
         }
     }
 }
@@ -906,7 +973,7 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     uint32_t sbc_off = rd_u32(mbase + 4u);
     uint32_t mat_off = rd_u32(mbase + 8u);
     NsbMat4 bone_stack[32];
-    evaluate_bone_matrices(mbase, mrem, sbc_off, bone_stack);
+    evaluate_bone_matrices(mbase, mrem, sbc_off, bone_stack, out);
 
     for (uint8_t si = 0; si < shp_dict.count; ++si) {
         uint32_t entry_off = rd_u32(shp_dict.data_entries + (size_t)si * shp_dict.entry_size);
@@ -935,6 +1002,7 @@ void nsbmd_free(NsbmdModel *model) {
     if (!model) return;
     free(model->vertices);
     free(model->submeshes);
+    free(model->sbc_bytes);
     if (model->textures) {
         for (uint32_t i = 0; i < model->texture_count; ++i) {
             free(model->textures[i].rgba);
@@ -942,6 +1010,35 @@ void nsbmd_free(NsbmdModel *model) {
         free(model->textures);
     }
     memset(model, 0, sizeof(*model));
+}
+
+void nsbmd_compute_skin_matrices(const NsbmdModel *model, const NsbcaAnim *anim,
+                                 float frame_f, float out_skin[32][16]) {
+    if (!out_skin) return;
+    for (int b = 0; b < 32; ++b) {
+        NsbMat4 id;
+        nsb_mat4_identity(&id);
+        memcpy(out_skin[b], id.m, sizeof(float) * 16u);
+    }
+    if (!model || !anim || model->node_count == 0u || !model->sbc_bytes || model->sbc_size == 0u) {
+        return;
+    }
+
+    NsbMat4 anim_local[64];
+    int ncnt = (model->node_count < 64u) ? (int)model->node_count : 64;
+    for (int i = 0; i < ncnt; ++i) {
+        nsbca_sample_node_matrix(anim, i, frame_f, model->node_rest_local[i], anim_local[i].m);
+    }
+
+    NsbMat4 anim_world[32];
+    evaluate_sbc_with_locals(model->sbc_bytes, model->sbc_size, anim_local, ncnt, anim_world);
+
+    for (int b = 0; b < 32; ++b) {
+        NsbMat4 inv_b, skin_b;
+        memcpy(inv_b.m, model->inv_bind_pose[b], sizeof(float) * 16u);
+        nsb_mat4_mul(&skin_b, &anim_world[b], &inv_b);
+        memcpy(out_skin[b], skin_b.m, sizeof(float) * 16u);
+    }
 }
 
 static void gl_perspective(float fovy_deg, float aspect, float znear, float zfar) {
@@ -965,7 +1062,24 @@ void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
 void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
                             float aspect, float yaw_deg, float pitch_deg, float zoom,
                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
+    nsbmd_draw_gl_with_anim(model, NULL, 0.0f, vp_x, vp_y, vp_w, vp_h,
+                            aspect, yaw_deg, pitch_deg, zoom, offset_y,
+                            anim_time, highlight_pet, clear_depth);
+}
+
+void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float frame_f,
+                             int vp_x, int vp_y, int vp_w, int vp_h,
+                             float aspect, float yaw_deg, float pitch_deg, float zoom,
+                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
     if (!model || !model->vertices || model->vertex_count < 3u || vp_w <= 0 || vp_h <= 0) return;
+
+    bool use_skin = (anim != NULL && model->node_count > 0u && model->sbc_bytes != NULL);
+    NsbMat4 skin[32];
+    if (use_skin) {
+        float skin_raw[32][16];
+        nsbmd_compute_skin_matrices(model, anim, frame_f, skin_raw);
+        for (int b = 0; b < 32; ++b) memcpy(skin[b].m, skin_raw[b], sizeof(float) * 16u);
+    }
 
     glViewport(vp_x, vp_y, vp_w, vp_h);
     glEnable(GL_DEPTH_TEST);
@@ -1037,15 +1151,36 @@ void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int
         float inv_w = tex ? (1.0f / (float)tex->width) : 1.0f;
         float inv_h = tex ? (1.0f / (float)tex->height) : 1.0f;
 
-        float wag_amp = (anim_time > 0.0f) ? (highlight_pet ? 0.06f : 0.025f) * radius : 0.0f;
+        float wag_amp = (anim_time > 0.0f) ? (highlight_pet ? 0.05f : 0.02f) * radius : 0.0f;
         float wag_spd = highlight_pet ? 14.0f : 7.0f;
         float wag_val = sinf(anim_time * wag_spd) * wag_amp;
-        float breath_val = (anim_time > 0.0f) ? (sinf(anim_time * 3.0f) * 0.012f * radius) : 0.0f;
+        float breath_val = (anim_time > 0.0f) ? (sinf(anim_time * 3.0f) * 0.010f * radius) : 0.0f;
 
         glBegin(GL_TRIANGLES);
         for (uint32_t i = sm->first_vertex; i < sm->first_vertex + sm->vertex_count; ++i) {
             const NsbmdVertex *v = &model->vertices[i];
-            float ndotl = v->nx * lx + v->ny * ly + v->nz * lz;
+            float vx = v->x, vy = v->y, vz = v->z;
+            float nx = v->nx, ny = v->ny, nz = v->nz;
+
+            if (use_skin) {
+                uint8_t bi = v->bone_idx & 31u;
+                float sp[3], sn[3];
+                nsb_mat4_mul_pos(&skin[bi], vx, vy, vz, sp);
+                nsb_mat4_mul_dir(&skin[bi], nx, ny, nz, sn);
+                vx = sp[0]; vy = sp[1]; vz = sp[2];
+                nx = sn[0]; ny = sn[1]; nz = sn[2];
+            }
+
+            if (anim_time > 0.0f) {
+                vy += breath_val * (v->bone_idx > 0 ? 1.0f : 0.3f);
+                if (v->bone_idx >= 22) {
+                    vx += wag_val;
+                } else if (!use_skin && v->bone_idx >= 12 && v->bone_idx <= 19) {
+                    vy += wag_val * 0.35f;
+                }
+            }
+
+            float ndotl = nx * lx + ny * ly + nz * lz;
             if (ndotl < 0.0f) ndotl = 0.0f;
             float shade = 0.50f + 0.50f * ndotl;
             float base_r = tex ? 1.0f : v->r;
@@ -1059,17 +1194,6 @@ void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int
             if (b > 1.0f) b = 1.0f;
             glColor3f(r, g, b);
             if (tex) glTexCoord2f(v->u * inv_w, v->v * inv_h);
-
-            float vx = v->x, vy = v->y, vz = v->z;
-            if (anim_time > 0.0f) {
-                /* Gentle chest breathing + lively tail/ear/head motion by bone group */
-                vy += breath_val * (v->bone_idx > 0 ? 1.0f : 0.3f);
-                if (v->bone_idx >= 22) {
-                    vx += wag_val;
-                } else if (v->bone_idx >= 12 && v->bone_idx <= 19) {
-                    vy += wag_val * 0.35f;
-                }
-            }
             glVertex3f(vx, vy, vz);
         }
         glEnd();
