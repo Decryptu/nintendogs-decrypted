@@ -21,6 +21,57 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <GL/gl.h>
+#elif defined(__APPLE__)
+#include <OpenGL/gl.h>
+#else
+#include <GL/gl.h>
+#endif
+
+static bool save_gl_framebuffer_bmp(const char *path, int w, int h) {
+    if (!path || w <= 0 || h <= 0) return false;
+    int row_stride = (w * 3 + 3) & ~3;
+    uint32_t img_size = (uint32_t)(row_stride * h);
+    uint8_t *rgb = (uint8_t *)malloc((size_t)w * (size_t)h * 3u);
+    uint8_t *bgr = (uint8_t *)calloc(1u, img_size);
+    if (!rgb || !bgr) { free(rgb); free(bgr); return false; }
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+    for (int y = 0; y < h; ++y) {
+        const uint8_t *src = rgb + (size_t)y * (size_t)w * 3u;
+        uint8_t *dst = bgr + (size_t)y * (size_t)row_stride;
+        for (int x = 0; x < w; ++x) {
+            dst[x * 3 + 0] = src[x * 3 + 2];
+            dst[x * 3 + 1] = src[x * 3 + 1];
+            dst[x * 3 + 2] = src[x * 3 + 0];
+        }
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(rgb); free(bgr); return false; }
+    uint8_t hdr[54] = {0};
+    uint32_t file_size = 54u + img_size;
+    hdr[0] = 'B'; hdr[1] = 'M';
+    memcpy(hdr + 2, &file_size, 4);
+    uint32_t off = 54u; memcpy(hdr + 10, &off, 4);
+    uint32_t bih = 40u; memcpy(hdr + 14, &bih, 4);
+    memcpy(hdr + 18, &w, 4);
+    memcpy(hdr + 22, &h, 4);
+    uint16_t planes = 1u, bpp = 24u;
+    memcpy(hdr + 26, &planes, 2);
+    memcpy(hdr + 28, &bpp, 2);
+    memcpy(hdr + 34, &img_size, 4);
+    fwrite(hdr, 1u, 54u, f);
+    fwrite(bgr, 1u, img_size, f);
+    fclose(f);
+    free(rgb);
+    free(bgr);
+    return true;
+}
+
 static void print_usage(const char *argv0) {
     printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>] [--list-fs <dir>] [--layout stacked|side|pip]\n", argv0);
 }
@@ -39,6 +90,8 @@ typedef struct HostLoopCtx {
     int width;
     int height;
     bool headless;
+    const char *capture_dir;
+    int capture_step;
 } HostLoopCtx;
 
 static SseqPlayer g_bgm_player;
@@ -157,6 +210,28 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         float asp = pc_options_get_aspect(&ctx->pc_cfg, ctx->width, ctx->height);
         scene_runtime_render_gl_3d(&ctx->runtime, &lay, ctx->height, asp);
         scene_runtime_render_gl_hud(&ctx->runtime, ctx->width, ctx->height);
+        if (ctx->capture_dir) {
+            static const char *kCapNames[8] = {
+                "00_title.bmp", "01_main_menu.bmp", "02_kennel.bmp", "03_home.bmp",
+                "04_walk.bmp", "05_contest.bmp", "06_shop.bmp", "07_bath.bmp"
+            };
+            if (ctx->capture_step >= 0 && ctx->capture_step < 8) {
+                char out_path[512];
+                snprintf(out_path, sizeof(out_path), "%s/%s", ctx->capture_dir, kCapNames[ctx->capture_step]);
+                save_gl_framebuffer_bmp(out_path, ctx->width, ctx->height);
+                printf("[Capture] Saved %s\n", out_path);
+                ctx->capture_step++;
+                if (ctx->capture_step < 8) {
+                    if (ctx->capture_step == 3 && ctx->runtime.gs.selected_dog < 0) {
+                        game_adopt_puppy(&ctx->runtime.gs, 0, "Biscuit");
+                    }
+                    scene_runtime_switch(&ctx->runtime, (InteractiveScene)ctx->capture_step);
+                } else {
+                    platform_app_present(ctx->app);
+                    return FALSE;
+                }
+            }
+        }
         platform_app_present(ctx->app);
         platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
     }
@@ -188,6 +263,7 @@ int main(int argc, char **argv) {
     const char *rom_path = "assets/nintendogs-dachshund-usa.nds";
     const char *import_save_path = NULL;
     const char *list_fs_path = NULL;
+    const char *capture_dir = NULL;
     bool headless = false;
     u32 max_frames = 0;
 #ifdef NINTENDOGS_AP
@@ -208,6 +284,8 @@ int main(int argc, char **argv) {
             rom_path = argv[++i];
         } else if (strcmp(argv[i], "--import-save") == 0 && i + 1 < argc) {
             import_save_path = argv[++i];
+        } else if (strcmp(argv[i], "--capture-tour") == 0 && i + 1 < argc) {
+            capture_dir = argv[++i];
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = true;
             if (max_frames == 0) max_frames = 5;
@@ -309,6 +387,11 @@ int main(int argc, char **argv) {
     ctx.pc_cfg = pc_cfg;
     ctx.active_sseq_idx = 0;
     ctx.rom_mounted = (rom != NULL);
+    ctx.capture_dir = capture_dir;
+    ctx.capture_step = 0;
+    if (capture_dir) {
+        ctx.pc_cfg.compositor.layout = PLATFORM_LAYOUT_SIDE_BY_SIDE;
+    }
     pc_pacer_init(&ctx.pacer);
     scene_runtime_init(&ctx.runtime, rom != NULL);
     if (import_save_path) {

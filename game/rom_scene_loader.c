@@ -274,8 +274,9 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
         if (owned) free(eff);
     }
 
-    /* Pass 3: load JNCD + JNCL retail button sprites onto hardware OAM layer */
-    if (jncd_idx >= 0 && jncl_idx >= 0) {
+    /* Pass 3: load JNCD + JNCL retail button sprites onto hardware OAM layer.
+     * Skip on title_00.narc where animated logo tiles are positioned dynamically. */
+    if (jncd_idx >= 0 && jncl_idx >= 0 && strstr(nitrofs_path, "title_") == NULL) {
         NarcFileView fv_cd, fv_cl;
         if (narc_get_file_by_id(&narc, (uint32_t)jncd_idx, &fv_cd) &&
             narc_get_file_by_id(&narc, (uint32_t)jncl_idx, &fv_cl) &&

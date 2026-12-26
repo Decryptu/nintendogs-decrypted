@@ -15,6 +15,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <GL/gl.h>
+#elif defined(__APPLE__)
+#include <OpenGL/gl.h>
+#else
+#include <GL/gl.h>
+#endif
+
 static const char *kContestVenuePaths[GAME_CONTEST_COUNT] = {
     "/Field/GP_Park1.nsbmd",    /* Disc Competition */
     "/Field/GP_Arena1.nsbmd",   /* Agility Trial */
@@ -221,7 +231,7 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
     case SCENE_WALK_MAP:
         rt->walk_steps_taken = 0;
         GX_SetVisiblePlane(GX_PLANEMASK_BG0);
-        rom_load_2d_narc_to_engine("/2D/map_00.narc", 1, NULL);
+        rom_load_2d_narc_to_engine("/2D/map.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Park1.nsbmd", &rt->room_model);
         break;
@@ -355,12 +365,15 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
 
     if (rt->room_model_loaded) {
         /* Place camera inside the 3D room/park so walls & floor surround the puppy */
-        float env_zoom = (rt->scene == SCENE_WALK_MAP) ? 0.95f : 0.72f;
+        float env_zoom = (rt->scene == SCENE_WALK_MAP) ? 0.95f :
+                         (rt->scene == SCENE_HOME_ROOM || rt->scene == SCENE_SHOP) ? 0.56f : 0.72f;
         nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
-                      aspect, yaw * 0.25f, 10.0f, env_zoom, 0.05f, false, true);
+                      aspect, yaw * 0.25f, 12.0f, env_zoom, 0.04f, false, true);
+        /* Clear depth buffer ONLY so the puppy always stands cleanly in front of room walls */
+        glClear(GL_DEPTH_BUFFER_BIT);
     }
     nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                           aspect, yaw, 12.0f, 2.55f, -0.22f + bob,
+                           aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */
