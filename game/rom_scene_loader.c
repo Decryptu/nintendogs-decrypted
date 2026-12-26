@@ -45,7 +45,8 @@ static uint8_t *maybe_decompress(const uint8_t *data, size_t size, size_t *out_s
     if (memcmp(data, "RLCN", 4) == 0 || memcmp(data, "RGCN", 4) == 0 ||
         memcmp(data, "RCSN", 4) == 0 || memcmp(data, "RECN", 4) == 0 ||
         memcmp(data, "NCLR", 4) == 0 || memcmp(data, "NCGR", 4) == 0 ||
-        memcmp(data, "NSCR", 4) == 0 || memcmp(data, "NCER", 4) == 0) {
+        memcmp(data, "NSCR", 4) == 0 || memcmp(data, "NCER", 4) == 0 ||
+        memcmp(data, "JNCD", 4) == 0 || memcmp(data, "JNCL", 4) == 0) {
         *out_size = size;
         return (uint8_t *)data;
     }
@@ -81,6 +82,81 @@ static void set_bg_ctrl(int eng, int bg, int scr_size, GXBGColorMode cm, u32 scr
     }
 }
 
+static uint16_t rd_u16_le(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Decode Nintendogs retail JNCD + JNCL button sprites directly into DS 2D OAM hardware registers. */
+static bool load_jncd_jncl_to_oam(Ds2dEngine *eng, const uint8_t *jncd, size_t jncd_sz,
+                                  const uint8_t *jncl, size_t jncl_sz) {
+    if (!eng || !jncd || !jncl || jncd_sz < 28u || jncl_sz < 8u) return false;
+    if (memcmp(jncd, "JNCD", 4) != 0 || memcmp(jncl, "JNCL", 4) != 0) return false;
+
+    uint16_t ncells  = rd_u16_le(jncd + 6u);
+    uint32_t o_ci    = rd_u32_le(jncd + 8u);
+    uint32_t o_oam   = rd_u32_le(jncd + 12u);
+    uint32_t o_tiles = rd_u32_le(jncd + 16u);
+    uint32_t sz_tile = rd_u32_le(jncd + 20u);
+    if (o_tiles + sz_tile > jncd_sz || o_ci + (size_t)ncells * 6u > jncd_sz) return false;
+
+    size_t copy_sz = (sz_tile < DS2D_VRAM_OBJ_SIZE) ? (size_t)sz_tile : (size_t)DS2D_VRAM_OBJ_SIZE;
+    memcpy(eng->vram_obj, jncd + o_tiles, copy_sz);
+
+    uint16_t layout_cnt = rd_u16_le(jncl + 6u);
+    int oam_slot = 0;
+    for (uint16_t li = 0; li < layout_cnt && oam_slot < DS_OAM_COUNT; ++li) {
+        size_t loff = 8u + (size_t)li * 8u;
+        if (loff + 8u > jncl_sz) break;
+        uint16_t raw_x = rd_u16_le(jncl + loff + 0u);
+        uint16_t raw_y = rd_u16_le(jncl + loff + 2u);
+        uint32_t cell_id = rd_u32_le(jncl + loff + 4u);
+        if (cell_id >= ncells) continue;
+
+        /* JNCL coordinates use bit 12 (0x1000) as screen-space origin flag; lower bits are signed offset */
+        int base_x = (int)(raw_x & 0x01FFu);
+        int base_y = (int)(raw_y & 0x00FFu);
+        if (base_x >= 256) base_x -= 512;
+        if (base_y >= 192) base_y -= 256;
+
+        size_t cioff = (size_t)o_ci + (size_t)cell_id * 6u;
+        uint16_t first_oam = rd_u16_le(jncd + cioff + 2u);
+        uint16_t num_oam   = rd_u16_le(jncd + cioff + 4u);
+
+        for (uint16_t oi = 0; oi < num_oam && oam_slot < DS_OAM_COUNT; ++oi) {
+            size_t eoff = (size_t)o_oam + (size_t)(first_oam + oi) * 12u;
+            if (eoff + 12u > jncd_sz) break;
+            uint16_t a0 = rd_u16_le(jncd + eoff + 0u);
+            uint16_t a1 = rd_u16_le(jncd + eoff + 2u);
+            uint16_t a2 = rd_u16_le(jncd + eoff + 4u);
+            uint16_t tile_start = rd_u16_le(jncd + eoff + 8u);
+
+            int rel_y = (int)(int8_t)(a0 & 0xFFu);
+            int rel_x = (int)(a1 & 0x1FFu);
+            if (rel_x >= 256) rel_x -= 512;
+
+            int sx = base_x + rel_x;
+            int sy = base_y + rel_y;
+            if (sx < -64 || sx >= 256 || sy < -64 || sy >= 192) continue;
+
+            uint16_t final_a0 = (a0 & 0xFF00u) | (uint16_t)(sy & 0xFF);
+            uint16_t final_a1 = (a1 & 0xFE00u) | (uint16_t)(sx & 0x1FF);
+            /* tile_start is in 128-byte boundary units -> 4 * 32-byte tiles */
+            uint16_t final_a2 = (a2 & 0xFC00u) | (uint16_t)((tile_start * 4u) & 0x03FFu);
+
+            eng->oam[oam_slot].attr0 = final_a0;
+            eng->oam[oam_slot].attr1 = final_a1;
+            eng->oam[oam_slot].attr2 = final_a2;
+            oam_slot++;
+        }
+    }
+    return oam_slot > 0;
+}
+
 bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_t *out_color_count) {
     size_t narc_sz = 0;
     uint8_t *narc_buf = read_nitrofs_file_alloc(nitrofs_path, &narc_sz);
@@ -92,40 +168,62 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
         return false;
     }
 
-    /* Reset target engine VRAM so previous scene tiles never bleed through. */
+    /* Reset target engine BG + OBJ VRAM/OAM so previous scene tiles never bleed through. */
     Ds2dEngine *eng = ds2d_get_engine(engine_id);
     memset(eng->vram_bg, 0, sizeof(eng->vram_bg));
     memset(eng->bg_pltt, 0, sizeof(eng->bg_pltt));
+    memset(eng->vram_obj, 0, sizeof(eng->vram_obj));
+    memset(eng->obj_pltt, 0, sizeof(eng->obj_pltt));
+    for (int oi = 0; oi < DS_OAM_COUNT; ++oi) {
+        eng->oam[oi].attr0 = (2u << 8); /* Disabled/hidden */
+        eng->oam[oi].attr1 = 0u;
+        eng->oam[oi].attr2 = 0u;
+    }
 
     bool have_char = false;
     bool is_8bpp = false;
+    bool have_oam = false;
     int scr_count = 0;
     uint32_t colors_loaded = 0;
     int bg_pltt_idx = -1;
+    int obj_pltt_idx = -1;
     int first_pltt_idx = -1;
+    int second_pltt_idx = -1;
     int char_idx = -1;
+    int jncd_idx = -1;
+    int jncl_idx = -1;
 
-    /* Pass 1: locate RGCN and pick the BG palette (the RLCN right after RGCN when multiple exist). */
+    /* Pass 1: locate RGCN, BG/OBJ palettes, and JNCD/JNCL retail button sprite sheets. */
     for (uint32_t i = 0; i < narc.file_count; ++i) {
         NarcFileView fv;
-        if (!narc_get_file_by_id(&narc, i, &fv) || !fv.data || fv.size < 16u) continue;
+        if (!narc_get_file_by_id(&narc, i, &fv) || !fv.data || fv.size < 8u) continue;
         size_t eff_sz = 0;
         bool owned = false;
         uint8_t *eff = maybe_decompress(fv.data, fv.size, &eff_sz, &owned);
 
         DsNclrInfo nclr;
         DsNcgrInfo ncgr;
-        if (char_idx < 0 && ds_parse_ncgr(eff, eff_sz, &ncgr)) {
+        if (char_idx < 0 && eff_sz >= 16u && ds_parse_ncgr(eff, eff_sz, &ncgr)) {
             char_idx = (int)i;
-        } else if (ds_parse_nclr(eff, eff_sz, &nclr)) {
+        } else if (eff_sz >= 16u && ds_parse_nclr(eff, eff_sz, &nclr)) {
             if (first_pltt_idx < 0) first_pltt_idx = (int)i;
+            else if (second_pltt_idx < 0) second_pltt_idx = (int)i;
             if (char_idx >= 0 && bg_pltt_idx < 0) bg_pltt_idx = (int)i;
+        } else if (jncd_idx < 0 && eff_sz >= 28u && memcmp(eff, "JNCD", 4) == 0) {
+            jncd_idx = (int)i;
+        } else if (jncl_idx < 0 && eff_sz >= 8u && memcmp(eff, "JNCL", 4) == 0) {
+            jncl_idx = (int)i;
         }
         if (owned) free(eff);
     }
     if (bg_pltt_idx < 0) bg_pltt_idx = first_pltt_idx;
+    if (second_pltt_idx >= 0) {
+        obj_pltt_idx = (bg_pltt_idx == first_pltt_idx) ? second_pltt_idx : first_pltt_idx;
+    } else {
+        obj_pltt_idx = bg_pltt_idx;
+    }
 
-    /* Pass 2: load chosen BG palette, character tiles, and up to 3 NSCR layers onto BG1..BG3. */
+    /* Pass 2: load chosen BG & OBJ palettes, character tiles, and up to 3 NSCR layers onto BG1..BG3. */
     for (uint32_t i = 0; i < narc.file_count; ++i) {
         NarcFileView fv;
         if (!narc_get_file_by_id(&narc, i, &fv) || !fv.data || fv.size < 16u) continue;
@@ -137,11 +235,17 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
         DsNcgrInfo ncgr;
         DsNscrInfo nscr;
 
-        if ((int)i == bg_pltt_idx && ds_parse_nclr(eff, eff_sz, &nclr)) {
+        if (((int)i == bg_pltt_idx || (int)i == obj_pltt_idx) && ds_parse_nclr(eff, eff_sz, &nclr)) {
             u32 bytes = nclr.color_count * 2u;
-            if (engine_id == 0) GX_LoadBGPltt(nclr.colors, 0, bytes);
-            else                GXS_LoadBGPltt(nclr.colors, 0, bytes);
-            colors_loaded = nclr.color_count;
+            if ((int)i == bg_pltt_idx) {
+                if (engine_id == 0) GX_LoadBGPltt(nclr.colors, 0, bytes);
+                else                GXS_LoadBGPltt(nclr.colors, 0, bytes);
+                colors_loaded = nclr.color_count;
+            }
+            if ((int)i == obj_pltt_idx) {
+                if (engine_id == 0) GX_LoadOBJPltt(nclr.colors, 0, bytes);
+                else                GXS_LoadOBJPltt(nclr.colors, 0, bytes);
+            }
         } else if ((int)i == char_idx && ds_parse_ncgr(eff, eff_sz, &ncgr)) {
             is_8bpp = ncgr.is_8bpp;
             GXBGColorMode cm = is_8bpp ? GX_BG_COLORMODE_256 : GX_BG_COLORMODE_16;
@@ -164,12 +268,25 @@ bool rom_load_2d_narc_to_engine(const char *nitrofs_path, int engine_id, uint32_
         if (owned) free(eff);
     }
 
+    /* Pass 3: load JNCD + JNCL retail button sprites onto hardware OAM layer */
+    if (jncd_idx >= 0 && jncl_idx >= 0) {
+        NarcFileView fv_cd, fv_cl;
+        if (narc_get_file_by_id(&narc, (uint32_t)jncd_idx, &fv_cd) &&
+            narc_get_file_by_id(&narc, (uint32_t)jncl_idx, &fv_cl) &&
+            fv_cd.data && fv_cl.data) {
+            have_oam = load_jncd_jncl_to_oam(eng, fv_cd.data, fv_cd.size, fv_cl.data, fv_cl.size);
+        }
+    }
+
     /* Ensure all loaded BG slots share the final detected color mode. */
     GXBGColorMode final_cm = is_8bpp ? GX_BG_COLORMODE_256 : GX_BG_COLORMODE_16;
     int planes = (engine_id == 0 && eng->bg0_as_3d) ? GX_PLANEMASK_BG0 : 0;
     for (int s = 0; s < scr_count; ++s) {
         eng->bg[1 + s].color_mode = (int)final_cm;
         planes |= (1 << (1 + s));
+    }
+    if (have_oam) {
+        planes |= GX_PLANEMASK_OBJ;
     }
     if (engine_id == 0) GX_SetVisiblePlane(planes);
     else                GXS_SetVisiblePlane(planes);

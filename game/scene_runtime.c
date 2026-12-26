@@ -198,18 +198,20 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         rom_load_2d_narc_to_engine("/2D/title_00.narc", 1, NULL);
         break;
     case SCENE_MAIN_MENU:
-        rom_load_2d_narc_to_engine("/2D/main_menu.narc", 0, NULL);
-        rom_load_2d_narc_to_engine("/2D/cns_main_menu.narc", 1, NULL);
+        /* Engine 0 = Touch Screen (cns_main_menu with real JNCD/JNCL retail buttons)
+         * Engine 1 = Top Screen (main_menu) */
+        rom_load_2d_narc_to_engine("/2D/cns_main_menu.narc", 0, NULL);
+        rom_load_2d_narc_to_engine("/2D/main_menu.narc", 1, NULL);
         break;
     case SCENE_KENNEL_ADOPT:
-        rom_load_2d_narc_to_engine("/2D/kennel_portal.narc", 0, NULL);
-        rom_load_2d_narc_to_engine("/2D/kennel_choice.narc", 1, NULL);
+        rom_load_2d_narc_to_engine("/2D/kennel_choice.narc", 0, NULL);
+        rom_load_2d_narc_to_engine("/2D/kennel_portal.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Kennel_1.nsbmd", &rt->room_model);
         break;
     case SCENE_HOME_ROOM:
-        rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 0, NULL);
-        rom_load_2d_narc_to_engine("/2D/cns_home.narc", 1, NULL);
+        rom_load_2d_narc_to_engine("/2D/cns_home.narc", 0, NULL);
+        rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->current_room_idx % 8], &rt->room_model);
         GX_SetVisiblePlane(GX_GetVisiblePlane() | GX_PLANEMASK_BG0);
@@ -440,159 +442,16 @@ void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
 void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int window_h) {
     if (!rt || window_w <= 0 || window_h <= 0) return;
 
+    /* Pure retail UI during gameplay: only draw PC/AP system overlays when explicitly toggled
+     * via F1 / Tab / Shift (or when an Archipelago multiworld toast is active). */
+    bool show_ap_toast = (rt->ap_hud_active && rt->toast_timer > 0.0f && rt->toast_text[0] != '\0');
+    if (!rt->options_open && !rt->ap_panel_open && !show_ap_toast) {
+        return;
+    }
+
     hud_begin_gl(window_w, window_h);
 
-    /* Top-left status panel */
-    static const char *kSceneNames[8] = {
-        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM",
-        "WALK PARK", "CONTEST ARENA", "INTERIOR SHOP", "BATH ROOM"
-    };
-    const char *sname = kSceneNames[(int)rt->scene % 8];
-
-    float panel_h = (rt->scene == SCENE_HOME_ROOM) ? 126.0f : 44.0f;
-    hud_draw_rect(12.0f, 12.0f, 380.0f, panel_h, 0.06f, 0.08f, 0.11f, 0.78f);
-    hud_draw_text(22.0f, 22.0f, 2.0f, sname, 0.35f, 0.88f, 0.76f, 1.0f);
-
-    if (rt->scene == SCENE_HOME_ROOM && rt->gs.selected_dog >= 0) {
-        const GameDog *d = &rt->gs.dogs[rt->gs.selected_dog];
-        char line[96];
-        snprintf(line, sizeof(line), "%s | %s | $%u | %u TP",
-                 d->name, kRoomNames[rt->current_room_idx % 8], rt->gs.cash, rt->gs.trainer_points);
-        hud_draw_text(22.0f, 44.0f, 1.6f, line, 0.95f, 0.96f, 0.98f, 1.0f);
-
-        hud_draw_text(22.0f, 66.0f, 1.4f, "FOOD", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(64.0f, 66.0f, 105.0f, 10.0f, (float)d->hunger / 100.0f, 0.95f, 0.65f, 0.25f);
-        hud_draw_text(182.0f, 66.0f, 1.4f, "CLEAN", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(236.0f, 66.0f, 138.0f, 10.0f, (float)d->cleanliness / 100.0f, 0.35f, 0.78f, 0.98f);
-
-        hud_draw_text(22.0f, 86.0f, 1.4f, "LOVE", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(64.0f, 86.0f, 310.0f, 10.0f, (float)d->affection / 1000.0f, 0.96f, 0.42f, 0.62f);
-
-        /* Live PC Microphone / No-Mic Fallback level meter */
-        float mic_lvl = ds_mic_get_rms_level(ds_mic_get_state(), 256u) * 3.0f;
-        hud_draw_text(22.0f, 106.0f, 1.4f, "MIC", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(64.0f, 106.0f, 310.0f, 10.0f, mic_lvl, 0.35f, 0.92f, 0.55f);
-    }
-
-    /* Interactive Contest Accuracy Meter */
-    if (rt->scene == SCENE_CONTEST_ARENA) {
-        static const char *kContestHints[3] = {
-            "DISC COMP - CLICK/ENTER AT GREEN CENTER TO THROW!",
-            "AGILITY TRIAL - TIME HURDLE JUMP AT GREEN CENTER!",
-            "OBEDIENCE TRIAL - TRICK BONUS + TIMING METER!"
-        };
-        float mw = 390.0f;
-        float mx = ((float)window_w - mw) * 0.5f;
-        float my = (float)window_h - 86.0f;
-        hud_draw_rect(mx - 10.0f, my - 24.0f, mw + 20.0f, 50.0f, 0.06f, 0.08f, 0.11f, 0.84f);
-        hud_draw_text(mx, my - 18.0f, 1.45f, kContestHints[rt->selected_contest % 3], 0.95f, 0.96f, 0.98f, 1.0f);
-        hud_draw_rect(mx, my, mw, 18.0f, 0.18f, 0.20f, 0.24f, 0.95f);
-        /* Green sweet spot in center */
-        hud_draw_rect(mx + mw * 0.40f, my, mw * 0.20f, 18.0f, 0.20f, 0.80f, 0.45f, 0.90f);
-        /* Moving cursor */
-        float cursor_x = mx + rt->contest_meter_phase * (mw - 8.0f);
-        hud_draw_rect(cursor_x, my - 2.0f, 8.0f, 22.0f, 1.0f, 0.95f, 0.25f, 1.0f);
-    }
-
-    /* Interactive Main Menu Selection Panel */
-    if (rt->scene == SCENE_MAIN_MENU) {
-        static const char *kMenuItems[6] = {
-            "1. KENNEL - ADOPT PUPPY",
-            "2. HOME ROOM",
-            "3. WALK IN PARK",
-            "4. CONTEST ARENA",
-            "5. INTERIOR SHOP",
-            "6. BATH ROOM"
-        };
-        hud_draw_rect(36.0f, 76.0f, 340.0f, 214.0f, 0.06f, 0.08f, 0.12f, 0.88f);
-        for (int i = 0; i < 6; ++i) {
-            float by = 88.0f + (float)i * 32.0f;
-            if (i == rt->menu_cursor) {
-                hud_draw_rect(44.0f, by - 4.0f, 324.0f, 26.0f, 0.18f, 0.45f, 0.38f, 0.92f);
-            }
-            hud_draw_text(54.0f, by + 2.0f, 1.7f, kMenuItems[i], 0.96f, 0.98f, 1.0f, 1.0f);
-        }
-    }
-
-    /* Interactive Shop & Bath Room HUD */
-    if (rt->scene == SCENE_KENNEL_ADOPT) {
-        char nline[96];
-        snprintf(nline, sizeof(nline), "PUPPY NAME: %s_  (TYPE TO RENAME!)", rt->puppy_name_input);
-        hud_draw_rect(12.0f, 62.0f, 460.0f, 34.0f, 0.06f, 0.08f, 0.12f, 0.88f);
-        hud_draw_text(22.0f, 72.0f, 1.5f, nline, 0.98f, 0.94f, 0.58f, 1.0f);
-    }
-    if (rt->scene == SCENE_SHOP) {
-        char sline[96];
-        snprintf(sline, sizeof(sline), "PREVIEW: %s ($200) | CASH: $%u",
-                 kRoomNames[rt->shop_preview_room % 8], rt->gs.cash);
-        hud_draw_rect(12.0f, 62.0f, 440.0f, 36.0f, 0.06f, 0.08f, 0.12f, 0.86f);
-        hud_draw_text(22.0f, 72.0f, 1.6f, sline, 0.98f, 0.92f, 0.55f, 1.0f);
-    }
-    if (rt->scene == SCENE_BATH_ROOM) {
-        float bw = 320.0f;
-        float bx = ((float)window_w - bw) * 0.5f;
-        float by = (float)window_h - 80.0f;
-        hud_draw_rect(bx - 10.0f, by - 24.0f, bw + 20.0f, 44.0f, 0.06f, 0.08f, 0.11f, 0.84f);
-        hud_draw_text(bx, by - 18.0f, 1.5f, "HOLD CLICK TO SCRUB WITH SPONGE!", 0.95f, 0.96f, 0.98f, 1.0f);
-        hud_draw_bar(bx, by, bw, 14.0f, rt->bath_scrub_progress / 100.0f, 0.35f, 0.82f, 0.98f);
-    }
-
-    /* Interactive Walk Progress Bar */
-    if (rt->scene == SCENE_WALK_MAP) {
-        float ww = 320.0f;
-        float wx = ((float)window_w - ww) * 0.5f;
-        float wy = (float)window_h - 80.0f;
-        hud_draw_rect(wx - 10.0f, wy - 24.0f, ww + 20.0f, 44.0f, 0.06f, 0.08f, 0.11f, 0.84f);
-        hud_draw_text(wx, wy - 18.0f, 1.5f, "PARK WALK - CLICK/ENTER FOR PRESENT BOXES!", 0.95f, 0.96f, 0.98f, 1.0f);
-        hud_draw_bar(wx, wy, ww, 14.0f, (float)rt->walk_steps_taken / 3.0f, 0.35f, 0.88f, 0.65f);
-    }
-
-    /* Archipelago Live Tracker Pill (below top-left panel when active) */
-    if (rt->ap_hud_active) {
-        char ap_line[96];
-        snprintf(ap_line, sizeof(ap_line), "AP %s | D:%d A:%d O:%d | CHK:%u%s",
-                 rt->ap_hud_solo ? "SOLO" : "LIVE",
-                 rt->ap_disc_permits, rt->ap_agility_permits, rt->ap_obedience_permits,
-                 rt->ap_checked_locations,
-                 rt->ap_goal_done ? " [GOAL!]" : "");
-        hud_draw_rect(12.0f, panel_h + 18.0f, 380.0f, 28.0f,
-                      rt->ap_goal_done ? 0.14f : 0.12f,
-                      rt->ap_goal_done ? 0.34f : 0.10f,
-                      0.24f, 0.88f);
-        hud_draw_text(22.0f, panel_h + 26.0f, 1.5f, ap_line, 0.78f, 0.92f, 1.0f, 1.0f);
-    }
-
-    /* Bottom controls bar + clickable mouse/touch Quick-Action Dock in Home Room */
-    hud_draw_rect(0.0f, (float)window_h - 36.0f, (float)window_w, 36.0f, 0.05f, 0.07f, 0.10f, 0.86f);
-    if (rt->scene == SCENE_HOME_ROOM) {
-        static const char *kDockLabels[8] = {
-            "FEED", "WASH", "BALL", "TRICK", "WALK", "CONTEST", "SHOP", "OPTIONS"
-        };
-        float bw = (float)window_w / 8.0f;
-        for (int i = 0; i < 8; ++i) {
-            float bx = (float)i * bw + 4.0f;
-            hud_draw_rect(bx, (float)window_h - 32.0f, bw - 8.0f, 28.0f, 0.14f, 0.24f, 0.30f, 0.90f);
-            hud_draw_text(bx + 10.0f, (float)window_h - 23.0f, 1.5f, kDockLabels[i], 0.95f, 0.98f, 1.0f, 1.0f);
-        }
-    } else if (rt->scene == SCENE_KENNEL_ADOPT || rt->scene == SCENE_SHOP) {
-        const char *kSubDock[4] = {
-            (rt->scene == SCENE_KENNEL_ADOPT) ? "PREV BREED" : "PREV ROOM",
-            (rt->scene == SCENE_KENNEL_ADOPT) ? "ADOPT PUPPY" : "BUY ($200)",
-            (rt->scene == SCENE_KENNEL_ADOPT) ? "NEXT BREED" : "NEXT ROOM",
-            "BACK"
-        };
-        float bw = (float)window_w / 4.0f;
-        for (int i = 0; i < 4; ++i) {
-            float bx = (float)i * bw + 6.0f;
-            hud_draw_rect(bx, (float)window_h - 32.0f, bw - 12.0f, 28.0f, 0.14f, 0.26f, 0.30f, 0.90f);
-            hud_draw_text(bx + 14.0f, (float)window_h - 23.0f, 1.5f, kSubDock[i], 0.96f, 0.98f, 1.0f, 1.0f);
-        }
-    } else {
-        const char *hint = "CLICK/ENTER: CONTINUE  |  BACKSPACE: OPTIONS  |  Q: LAYOUT";
-        hud_draw_text(14.0f, (float)window_h - 23.0f, 1.5f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
-    }
-
-    /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay */
+    /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay (F1 / Tab / Shift) */
     if (rt->options_open) {
         float ow = 480.0f, oh = 354.0f;
         float ox = ((float)window_w - ow) * 0.5f;
@@ -651,8 +510,8 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
         }
     }
 
-    /* Top-center toast notification */
-    if (rt->toast_timer > 0.0f && rt->toast_text[0] != '\0') {
+    /* Top-center Archipelago toast notification (only shown when AP is active) */
+    if (show_ap_toast) {
         float tw = 440.0f;
         float tx = ((float)window_w - tw) * 0.5f;
         hud_draw_rect(tx, 14.0f, tw, 34.0f, 0.10f, 0.28f, 0.24f, 0.92f);
@@ -872,10 +731,18 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             scene_runtime_switch(rt, SCENE_TITLE);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
             int choice = rt->menu_cursor;
-            if (touch_click && in->touch_y >= 20 && in->touch_y <= 150) {
-                /* Map DS touch Y directly to the 6 menu rows */
-                int row = (in->touch_y - 20) / 22;
-                if (row >= 0 && row < 6) choice = row;
+            if (touch_click) {
+                /* Hit-test the real retail cns_main_menu.narc OAM button regions:
+                 *   Top button (Y < 116): Home Room (or Kennel if no dog yet)
+                 *   Bottom-left (X < 128, Y >= 116): Kennel / Adopt
+                 *   Bottom-right (X >= 128, Y >= 116): Walk / Go Out */
+                if (in->touch_y < 116u) {
+                    choice = (rt->gs.selected_dog >= 0) ? 1 : 0;
+                } else if (in->touch_x < 128u) {
+                    choice = 0; /* Kennel */
+                } else {
+                    choice = 2; /* Walk in Park */
+                }
             }
             if (choice > 0 && rt->gs.selected_dog < 0) {
                 game_adopt_puppy(&rt->gs, 0, "Biscuit");

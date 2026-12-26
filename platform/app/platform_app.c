@@ -116,6 +116,8 @@ static uint16_t map_vk_to_ds_key(WPARAM vk) {
         case 'Q': return PLATFORM_KEY_L;
         case 'W': return PLATFORM_KEY_R;
         case VK_RETURN: return PLATFORM_KEY_START;
+        case VK_F1:
+        case VK_TAB:
         case VK_RSHIFT:
         case VK_SHIFT: return PLATFORM_KEY_SELECT;
         case VK_UP: return PLATFORM_KEY_UP;
