@@ -108,6 +108,9 @@ static bool load_jncd_jncl_to_oam(Ds2dEngine *eng, const uint8_t *jncd, size_t j
     memcpy(eng->vram_obj, jncd + o_tiles, copy_sz);
 
     uint16_t layout_cnt = rd_u16_le(jncl + 6u);
+    /* Large JNCL tables (> 16 entries) are multi-state scroll/UI pools that require
+     * per-scene visibility masks; skip dumping all states on top of each other. */
+    if (layout_cnt == 0u || layout_cnt > 16u) return false;
     int oam_slot = 0;
     for (uint16_t li = 0; li < layout_cnt && oam_slot < DS_OAM_COUNT; ++li) {
         size_t loff = 8u + (size_t)li * 8u;

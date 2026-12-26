@@ -220,14 +220,14 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         break;
     case SCENE_WALK_MAP:
         rt->walk_steps_taken = 0;
-        rom_load_2d_narc_to_engine("/2D/map.narc", 0, NULL);
+        GX_SetVisiblePlane(GX_PLANEMASK_BG0);
         rom_load_2d_narc_to_engine("/2D/map_00.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Park1.nsbmd", &rt->room_model);
         break;
     case SCENE_CONTEST_ARENA:
         rt->contest_meter_phase = 0.0f;
-        rom_load_2d_narc_to_engine("/2D/cns_compe_select.narc", 0, NULL);
+        GX_SetVisiblePlane(GX_PLANEMASK_BG0);
         rom_load_2d_narc_to_engine("/2D/cns_dog_info_compe.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model(
@@ -235,15 +235,15 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         break;
     case SCENE_SHOP:
         rt->shop_preview_room = rt->current_room_idx;
-        rom_load_2d_narc_to_engine("/2D/shop_normal.narc", 0, NULL);
+        GX_SetVisiblePlane(GX_PLANEMASK_BG0);
         rom_load_2d_narc_to_engine("/2D/shop_detail_normal.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->shop_preview_room % 8], &rt->room_model);
         break;
     case SCENE_BATH_ROOM:
         rt->bath_scrub_progress = 0.0f;
-        rom_load_2d_narc_to_engine("/2D/cns_shower.narc", 0, NULL);
-        rom_load_2d_narc_to_engine("/2D/cns_home.narc", 1, NULL);
+        GX_SetVisiblePlane(GX_PLANEMASK_BG0);
+        rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Bath_room.nsbmd", &rt->room_model);
         break;
