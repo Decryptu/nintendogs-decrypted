@@ -354,11 +354,13 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     float yaw = rt->camera_yaw + rt->dog_ai.current_yaw_deg + sinf(rt->anim_time * 0.6f) * 6.0f;
 
     if (rt->room_model_loaded) {
+        /* Place camera inside the 3D room/park so walls & floor surround the puppy */
+        float env_zoom = (rt->scene == SCENE_WALK_MAP) ? 0.95f : 0.72f;
         nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
-                      aspect, yaw * 0.25f, 16.0f, 1.95f, -0.10f, false, true);
+                      aspect, yaw * 0.25f, 10.0f, env_zoom, 0.05f, false, true);
     }
     nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                           aspect, yaw, 12.0f, 2.35f, -0.12f + bob,
+                           aspect, yaw, 12.0f, 2.55f, -0.22f + bob,
                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */

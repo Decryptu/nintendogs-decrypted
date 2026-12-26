@@ -953,8 +953,8 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     size_t mrem = mdl0_size - model_off;
 
     uint32_t shp_off = rd_u32(mbase + 12u);
-    int32_t pos_scale_fx = rd_s32(mbase + 0x24u);
-    float pos_scale = (pos_scale_fx != 0) ? ((float)pos_scale_fx / 4096.0f) : 1.0f;
+    int32_t pos_scale_fx = rd_s32(mbase + 0x1Cu); /* NNSG3dResMdlInfo.posScale */
+    float pos_scale = (pos_scale_fx > 0) ? ((float)pos_scale_fx / 4096.0f) : 1.0f;
     out->pos_scale = pos_scale;
 
     if (shp_off + 16u > mrem) return false;
@@ -1084,6 +1084,8 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glViewport(vp_x, vp_y, vp_w, vp_h);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.5f);
     if (clear_depth) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(vp_x, vp_y, vp_w, vp_h);
@@ -1208,5 +1210,6 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
+    glDisable(GL_ALPHA_TEST);
     glDisable(GL_DEPTH_TEST);
 }
