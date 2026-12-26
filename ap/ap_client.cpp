@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <random>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winhttp.h>
+#endif
+
 namespace nintendogs::ap {
 
 namespace {
@@ -46,6 +52,10 @@ std::string item_display_name(uint32_t id) {
 
 ApClient::ApClient(GameState *gs) : gs_(gs) {}
 
+ApClient::~ApClient() {
+    disconnect();
+}
+
 bool ApClient::connect(const ConnectionConfig &cfg) {
     if (cfg.host.empty() || cfg.slot_name.empty() || cfg.port == 0) {
         return false;
@@ -58,8 +68,110 @@ bool ApClient::connect(const ConnectionConfig &cfg) {
     return true;
 }
 
+bool ApClient::connect_live(const ConnectionConfig &cfg, bool use_tls) {
+    if (cfg.host.empty() || cfg.slot_name.empty() || cfg.port == 0) {
+        return false;
+    }
+#ifdef _WIN32
+    disconnect();
+    cfg_ = cfg;
+    std::wstring whost(cfg.host.begin(), cfg.host.end());
+
+    HINTERNET hSession = WinHttpOpen(L"NintendogsDecrypted/1.0",
+                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return false;
+
+    HINTERNET hConnect = WinHttpConnect(hSession, whost.c_str(), cfg.port, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
+    DWORD flags = use_tls ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", L"/", nullptr,
+                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
+    BOOL ok = WinHttpSetOption(hReq, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0);
+    if (ok) ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
+    if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
+
+    HINTERNET hWs = ok ? WinHttpWebSocketCompleteUpgrade(hReq, 0) : nullptr;
+    WinHttpCloseHandle(hReq);
+    if (!hWs) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
+    ws_session_ = hSession;
+    ws_connect_ = hConnect;
+    ws_socket_  = hWs;
+    state_ = ConnectionState::Connected;
+    send_live_packet(build_connect_packet());
+    chat_log_.push_back("[AP Live] Connected to " + cfg.host + ":" + std::to_string(cfg.port));
+    toasts_.push_back({"Archipelago Live", cfg.slot_name + " @ " + cfg.host});
+    return true;
+#else
+    (void)use_tls;
+    return false;
+#endif
+}
+
+bool ApClient::send_live_packet(const std::string &json_packet) {
+#ifdef _WIN32
+    if (!ws_socket_) return false;
+    DWORD err = WinHttpWebSocketSend(static_cast<HINTERNET>(ws_socket_),
+                                     WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                                     const_cast<char *>(json_packet.data()),
+                                     static_cast<DWORD>(json_packet.size()));
+    return err == NO_ERROR;
+#else
+    (void)json_packet;
+    return false;
+#endif
+}
+
+bool ApClient::poll_live_packet(std::string &out_json) {
+#ifdef _WIN32
+    if (!ws_socket_) return false;
+    char buf[4096];
+    DWORD bytes_read = 0;
+    WINHTTP_WEB_SOCKET_BUFFER_TYPE btype{};
+    DWORD err = WinHttpWebSocketReceive(static_cast<HINTERNET>(ws_socket_),
+                                        buf, sizeof(buf), &bytes_read, &btype);
+    if (err != NO_ERROR || bytes_read == 0) return false;
+    out_json.assign(buf, bytes_read);
+    return true;
+#else
+    (void)out_json;
+    return false;
+#endif
+}
+
 void ApClient::disconnect() {
     uninstall_game_hooks();
+#ifdef _WIN32
+    if (ws_socket_) {
+        WinHttpWebSocketClose(static_cast<HINTERNET>(ws_socket_),
+                              WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+        WinHttpCloseHandle(static_cast<HINTERNET>(ws_socket_));
+        ws_socket_ = nullptr;
+    }
+    if (ws_connect_) {
+        WinHttpCloseHandle(static_cast<HINTERNET>(ws_connect_));
+        ws_connect_ = nullptr;
+    }
+    if (ws_session_) {
+        WinHttpCloseHandle(static_cast<HINTERNET>(ws_session_));
+        ws_session_ = nullptr;
+    }
+#endif
     state_ = ConnectionState::Disconnected;
     solo_placement_.clear();
 }
@@ -154,6 +266,8 @@ void ApClient::send_location_check(uint32_t raw_game_loc_id) {
         if (it != solo_placement_.end()) {
             receive_item(it->second, "Play Solo");
         }
+    } else if (ws_socket_) {
+        send_live_packet(build_location_checks_packet({ap_loc_id}));
     }
 }
 
@@ -216,6 +330,9 @@ void ApClient::apply_item_to_game(uint32_t ap_item_id, const std::string &sender
 std::string ApClient::send_chat(const std::string &message) {
     std::string line = "[" + cfg_.slot_name + "] " + message;
     chat_log_.push_back(line);
+    if (ws_socket_) {
+        send_live_packet(build_say_packet(message));
+    }
     return line;
 }
 

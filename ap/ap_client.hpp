@@ -42,9 +42,13 @@ struct ToastNotification {
 class ApClient {
 public:
     explicit ApClient(GameState *gs);
+    ~ApClient();
 
-    /* Online multiworld lifecycle */
+    /* Online multiworld lifecycle (connect() = state/protocol init, connect_live() = real WebSocket) */
     bool connect(const ConnectionConfig &cfg);
+    bool connect_live(const ConnectionConfig &cfg, bool use_tls = true);
+    bool send_live_packet(const std::string &json_packet);
+    bool poll_live_packet(std::string &out_json);
     void disconnect();
 
     /* Play Solo: deterministic offline randomized seed without any server */
@@ -93,6 +97,11 @@ private:
     std::unordered_map<uint32_t, uint32_t> solo_placement_;
     std::vector<std::string> chat_log_;
     std::deque<ToastNotification> toasts_;
+
+    /* Opaque WinHTTP WebSocket handles (Windows live transport) */
+    void *ws_session_ = nullptr;
+    void *ws_connect_ = nullptr;
+    void *ws_socket_  = nullptr;
 };
 
 } // namespace nintendogs::ap

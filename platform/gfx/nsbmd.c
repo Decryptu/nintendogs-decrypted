@@ -428,8 +428,23 @@ static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *
 
         uint32_t p_off = 0;
         if (have_pltt_dict && pltt_dict.count > 0) {
-            uint8_t pi = (i < pltt_dict.count) ? i : 0;
-            p_off = (uint32_t)rd_u16(pltt_dict.data_entries + (size_t)pi * pltt_dict.entry_size) * 8u;
+            int matched_pi = -1;
+            /* First try exact palette name match or <tex_name>_pl prefix match */
+            for (uint8_t pi = 0; pi < pltt_dict.count; ++pi) {
+                char pname[17];
+                memcpy(pname, pltt_dict.name_entries + (size_t)pi * 16u, 16);
+                pname[16] = '\0';
+                if (strncmp(pname, nt->name, 16) == 0) {
+                    matched_pi = (int)pi;
+                    break;
+                }
+                size_t tlen = strlen(nt->name);
+                if (tlen > 0 && strncmp(pname, nt->name, tlen) == 0) {
+                    matched_pi = (int)pi;
+                }
+            }
+            if (matched_pi < 0) matched_pi = (i < pltt_dict.count) ? (int)i : 0;
+            p_off = (uint32_t)rd_u16(pltt_dict.data_entries + (size_t)matched_pi * pltt_dict.entry_size) * 8u;
         }
 
         nt->rgba = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
@@ -438,6 +453,114 @@ static void parse_tex0_block(const uint8_t *tex0, size_t tex0_size, NsbmdModel *
         nt->height = h;
         decode_tex0_image(tex_base, tex_max, pltt_base, pltt_max,
                           t_off, p_off, fmt, w, h, pltt0_trans, nt->rgba);
+    }
+}
+
+/* Advance past a Nitro MDL0 SBC bytecode instruction, recording MAT->SHP bindings. */
+static void bind_materials_via_sbc(const uint8_t *mbase, size_t mrem,
+                                   uint32_t sbc_off, uint32_t mat_off,
+                                   NsbmdModel *out) {
+    if (!mbase || !out || out->texture_count == 0 || out->submesh_count == 0) return;
+
+    int mat_to_tex[256];
+    int shp_to_mat[256];
+    for (int i = 0; i < 256; ++i) {
+        mat_to_tex[i] = -1;
+        shp_to_mat[i] = -1;
+    }
+
+    /* Step 1: Parse TexToMat dictionary at mbase + mat_off + ofs_t2m */
+    if (mat_off + 4u <= mrem) {
+        uint16_t ofs_t2m = rd_u16(mbase + mat_off);
+        if (mat_off + ofs_t2m + 12u <= mrem) {
+            NitroDict t2m;
+            if (parse_nitro_dict(mbase + mat_off + ofs_t2m, mrem - (mat_off + ofs_t2m), &t2m)) {
+                for (uint8_t i = 0; i < t2m.count; ++i) {
+                    char tname[17];
+                    memcpy(tname, t2m.name_entries + (size_t)i * 16u, 16);
+                    tname[16] = '\0';
+
+                    /* Find matching TEX0 texture by exact name */
+                    int tex_idx = -1;
+                    for (uint32_t ti = 0; ti < out->texture_count; ++ti) {
+                        if (strncmp(out->textures[ti].name, tname, 16) == 0) {
+                            tex_idx = (int)ti;
+                            break;
+                        }
+                    }
+                    if (tex_idx < 0) continue;
+
+                    const uint8_t *ent = t2m.data_entries + (size_t)i * t2m.entry_size;
+                    uint16_t mlist_off = rd_u16(ent);
+                    uint8_t nmats = ent[2];
+                    if (mat_off + mlist_off + nmats <= mrem) {
+                        for (uint8_t k = 0; k < nmats; ++k) {
+                            uint8_t mid = mbase[mat_off + mlist_off + k];
+                            mat_to_tex[mid] = tex_idx;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Step 2: Walk SBC bytecode (0x04 = MAT, 0x05 = SHP, 0x01 = RET) */
+    if (sbc_off < mrem) {
+        size_t pos = sbc_off;
+        int cur_mat = -1;
+        while (pos < mrem) {
+            uint8_t cmd = mbase[pos++];
+            uint8_t op = cmd & 0x1Fu;
+            uint8_t opt = (cmd >> 5) & 7u;
+            if (op == 0x01u) break; /* RET */
+            switch (op) {
+            case 0x00u: break; /* NOP */
+            case 0x02u: pos += 2u; break; /* NODE */
+            case 0x03u: pos += 1u; break; /* MTX */
+            case 0x04u: /* MAT */
+                if (pos < mrem) cur_mat = (int)mbase[pos++];
+                break;
+            case 0x05u: /* SHP */
+                if (pos < mrem) {
+                    uint8_t sid = mbase[pos++];
+                    if (cur_mat >= 0) shp_to_mat[sid] = cur_mat;
+                }
+                break;
+            case 0x06u: /* NODEDESC */
+                pos += 3u;
+                if (opt & 1u) pos += 1u;
+                if (opt & 2u) pos += 1u;
+                break;
+            case 0x07u: /* BB */
+            case 0x08u: /* BBY */
+                pos += 1u;
+                if (opt & 1u) pos += 1u;
+                if (opt & 2u) pos += 1u;
+                break;
+            case 0x09u: /* NODEMIX */
+                if (pos + 2u <= mrem) {
+                    uint8_t num_w = mbase[pos + 1u];
+                    pos += 2u + (size_t)num_w * 3u;
+                } else {
+                    pos = mrem;
+                }
+                break;
+            case 0x0Bu: break; /* POS_SCALE */
+            case 0x0Cu: pos += 2u; break; /* ENVMAP */
+            case 0x0Du: pos += 2u; break; /* PRJMAP */
+            default:
+                pos = mrem;
+                break;
+            }
+        }
+    }
+
+    /* Step 3: Apply resolved texture_index to each submesh */
+    for (uint32_t si = 0; si < out->submesh_count && si < 256u; ++si) {
+        int mid = (shp_to_mat[si] >= 0) ? shp_to_mat[si] : (int)si;
+        if (mid >= 0 && mid < 256 && mat_to_tex[mid] >= 0) {
+            out->submeshes[si].texture_index = mat_to_tex[mid];
+        }
     }
 }
 
@@ -520,6 +643,10 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale);
         sm->vertex_count = out->vertex_count - sm->first_vertex;
     }
+
+    uint32_t sbc_off = rd_u32(mbase + 4u);
+    uint32_t mat_off = rd_u32(mbase + 8u);
+    bind_materials_via_sbc(mbase, mrem, sbc_off, mat_off, out);
 
     return out->vertex_count > 0u;
 }

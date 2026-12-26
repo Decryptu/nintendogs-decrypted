@@ -10,3 +10,7 @@ target_link_libraries(nintendogs_ap PUBLIC
     nintendogs_config
     nintendogs_game
 )
+
+if(WIN32)
+    target_link_libraries(nintendogs_ap PRIVATE winhttp)
+endif()
