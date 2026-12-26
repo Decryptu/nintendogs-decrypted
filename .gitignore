@@ -1,0 +1,62 @@
+# Build and packaging outputs
+/build/
+/build-*/
+/cmake-build-*/
+/dist/
+/debug/
+/client-artifacts/
+
+# User-supplied retail Nintendo DS ROMs, BIOS dumps, and extracted assets.
+# Commit descriptors and hashes only, never retail binaries or copyrighted assets.
+/assets/*
+!/assets/README.md
+*.nds
+*.srl
+*.bin
+*.rom
+*.sav
+*.dsv
+*.narc
+*.nsbmd
+*.nsbtx
+*.nsbca
+*.nsbtp
+*.nsbta
+*.nsbma
+*.sdat
+
+# Local clones of upstream reference repositories (fetched via tools/fetch_references.py)
+/references/*
+!/references/README.md
+
+# Local workspace instruction files (kept untracked)
+AGENTS.md
+CLAUDE.md
+.claude/
+
+# Runtime state and caches
+/.cache/
+/saves/
+*.log
+
+# Compiler outputs
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
+*.d
+*.map
+compile_commands.json
+
+# Python and editor state
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vs/
+.idea/
+*.swp
+*~
