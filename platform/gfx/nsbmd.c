@@ -133,11 +133,209 @@ static int gx_cmd_param_count(uint8_t cmd) {
     }
 }
 
-static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t dl_size, float pos_scale) {
+typedef struct NsbMat4 {
+    float m[16]; /* Column-major */
+} NsbMat4;
+
+static void nsb_mat4_identity(NsbMat4 *out) {
+    memset(out->m, 0, sizeof(out->m));
+    out->m[0] = out->m[5] = out->m[10] = out->m[15] = 1.0f;
+}
+
+static void nsb_mat4_mul(NsbMat4 *out, const NsbMat4 *a, const NsbMat4 *b) {
+    NsbMat4 r;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            r.m[col * 4 + row] =
+                a->m[0 * 4 + row] * b->m[col * 4 + 0] +
+                a->m[1 * 4 + row] * b->m[col * 4 + 1] +
+                a->m[2 * 4 + row] * b->m[col * 4 + 2] +
+                a->m[3 * 4 + row] * b->m[col * 4 + 3];
+        }
+    }
+    *out = r;
+}
+
+static void nsb_mat4_mul_pos(const NsbMat4 *m, float x, float y, float z, float out[3]) {
+    out[0] = m->m[0] * x + m->m[4] * y + m->m[8]  * z + m->m[12];
+    out[1] = m->m[1] * x + m->m[5] * y + m->m[9]  * z + m->m[13];
+    out[2] = m->m[2] * x + m->m[6] * y + m->m[10] * z + m->m[14];
+}
+
+static void nsb_mat4_mul_dir(const NsbMat4 *m, float x, float y, float z, float out[3]) {
+    out[0] = m->m[0] * x + m->m[4] * y + m->m[8]  * z;
+    out[1] = m->m[1] * x + m->m[5] * y + m->m[9]  * z;
+    out[2] = m->m[2] * x + m->m[6] * y + m->m[10] * z;
+}
+
+/* Decode a single Nitro MDL0 node's local SRT matrix. */
+static void decode_node_srt(const uint8_t *p, size_t max_len, NsbMat4 *out) {
+    nsb_mat4_identity(out);
+    if (!p || max_len < 4u) return;
+
+    uint16_t flag = rd_u16(p);
+    int16_t r00_fx = rd_s16(p + 2u);
+    size_t off = 4u;
+
+    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    if ((flag & 1u) == 0u) {
+        if (off + 12u > max_len) return;
+        tx = (float)rd_s32(p + off) / 4096.0f;
+        ty = (float)rd_s32(p + off + 4u) / 4096.0f;
+        tz = (float)rd_s32(p + off + 8u) / 4096.0f;
+        off += 12u;
+    }
+
+    float rot[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    if (flag & 8u) {
+        /* Compact pivot rotation (flag bits 4..7 = pivot index 0..8) */
+        if (off + 4u > max_len) return;
+        float a = (float)rd_s16(p + off) / 4096.0f;
+        float b = (float)rd_s16(p + off + 2u) / 4096.0f;
+        off += 4u;
+        int piv = (flag >> 4) & 0x0F;
+        float one = (flag & (1u << 8)) ? -1.0f : 1.0f;
+        float c = (flag & (1u << 9)) ? -b : b;
+        float d = (flag & (1u << 10)) ? -a : a;
+        memset(rot, 0, sizeof(rot));
+        int pr = piv / 3;
+        int pc = piv % 3;
+        if (pr < 3 && pc < 3) {
+            rot[pr][pc] = one;
+            int r1 = (pr == 0) ? 1 : 0;
+            int r2 = (pr == 2) ? 1 : 2;
+            int c1 = (pc == 0) ? 1 : 0;
+            int c2 = (pc == 2) ? 1 : 2;
+            rot[r1][c1] = a; rot[r1][c2] = b;
+            rot[r2][c1] = c; rot[r2][c2] = d;
+        }
+    } else if ((flag & 2u) == 0u) {
+        /* Full 3x3 rotation matrix (row-major in Nitro) */
+        if (off + 16u > max_len) return;
+        rot[0][0] = (float)r00_fx / 4096.0f;
+        rot[0][1] = (float)rd_s16(p + off + 0u) / 4096.0f;
+        rot[0][2] = (float)rd_s16(p + off + 2u) / 4096.0f;
+        rot[1][0] = (float)rd_s16(p + off + 4u) / 4096.0f;
+        rot[1][1] = (float)rd_s16(p + off + 6u) / 4096.0f;
+        rot[1][2] = (float)rd_s16(p + off + 8u) / 4096.0f;
+        rot[2][0] = (float)rd_s16(p + off + 10u) / 4096.0f;
+        rot[2][1] = (float)rd_s16(p + off + 12u) / 4096.0f;
+        rot[2][2] = (float)rd_s16(p + off + 14u) / 4096.0f;
+        off += 16u;
+    }
+
+    float sx = 1.0f, sy = 1.0f, sz = 1.0f;
+    if ((flag & 4u) == 0u && off + 12u <= max_len) {
+        sx = (float)rd_s32(p + off) / 4096.0f;
+        sy = (float)rd_s32(p + off + 4u) / 4096.0f;
+        sz = (float)rd_s32(p + off + 8u) / 4096.0f;
+    }
+
+    /* Nitro uses row-vector convention (v * M): column-major translation is in m[12..14],
+     * and row i of Nitro's rot becomes column i in OpenGL column-major. */
+    out->m[0]  = rot[0][0] * sx; out->m[1]  = rot[0][1] * sx; out->m[2]  = rot[0][2] * sx; out->m[3]  = 0.0f;
+    out->m[4]  = rot[1][0] * sy; out->m[5]  = rot[1][1] * sy; out->m[6]  = rot[1][2] * sy; out->m[7]  = 0.0f;
+    out->m[8]  = rot[2][0] * sz; out->m[9]  = rot[2][1] * sz; out->m[10] = rot[2][2] * sz; out->m[11] = 0.0f;
+    out->m[12] = tx;             out->m[13] = ty;             out->m[14] = tz;             out->m[15] = 1.0f;
+}
+
+static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t sbc_off,
+                                   NsbMat4 mtx_stack[32]) {
+    for (int i = 0; i < 32; ++i) nsb_mat4_identity(&mtx_stack[i]);
+    if (!mbase || mrem <= 0x40u) return;
+
+    NitroDict node_dict;
+    if (!parse_nitro_dict(mbase + 0x40u, mrem - 0x40u, &node_dict) || node_dict.count == 0) {
+        return;
+    }
+
+    NsbMat4 node_local[64];
+    int node_cnt = (node_dict.count < 64) ? node_dict.count : 64;
+    for (int i = 0; i < node_cnt; ++i) {
+        uint32_t noff = rd_u32(node_dict.data_entries + (size_t)i * node_dict.entry_size);
+        if (0x40u + noff < mrem) {
+            decode_node_srt(mbase + 0x40u + noff, mrem - (0x40u + noff), &node_local[i]);
+        } else {
+            nsb_mat4_identity(&node_local[i]);
+        }
+    }
+
+    /* Evaluate SBC NODEDESC (0x06) and NODEMIX (0x09) to populate mtx_stack[0..31] */
+    if (sbc_off >= mrem) return;
+    NsbMat4 cur;
+    nsb_mat4_identity(&cur);
+    size_t pos = sbc_off;
+    while (pos < mrem) {
+        uint8_t cmd = mbase[pos++];
+        uint8_t op = cmd & 0x1Fu;
+        uint8_t opt = (cmd >> 5) & 7u;
+        if (op == 0x01u) break;
+        switch (op) {
+        case 0x00u: break;
+        case 0x02u: pos += 2u; break;
+        case 0x03u:
+            if (pos < mrem) {
+                uint8_t idx = mbase[pos++] & 31u;
+                cur = mtx_stack[idx];
+            }
+            break;
+        case 0x04u: pos += 1u; break;
+        case 0x05u: pos += 1u; break;
+        case 0x06u: { /* NODEDESC: node_id, parent_id, dummy, [dest_idx], [src_idx] */
+            if (pos + 3u > mrem) { pos = mrem; break; }
+            uint8_t node_id = mbase[pos++];
+            pos += 2u; /* parent_id, flags */
+            int dest_idx = -1, src_idx = -1;
+            if (opt & 1u) { if (pos < mrem) dest_idx = (int)(mbase[pos++] & 31u); }
+            if (opt & 2u) { if (pos < mrem) src_idx  = (int)(mbase[pos++] & 31u); }
+            if (src_idx >= 0) cur = mtx_stack[src_idx];
+            if (node_id < node_cnt) {
+                NsbMat4 next;
+                nsb_mat4_mul(&next, &cur, &node_local[node_id]);
+                cur = next;
+            }
+            if (dest_idx >= 0) mtx_stack[dest_idx] = cur;
+            break;
+        }
+        case 0x07u:
+        case 0x08u:
+            pos += 1u;
+            if (opt & 1u) pos += 1u;
+            if (opt & 2u) pos += 1u;
+            break;
+        case 0x09u: { /* NODEMIX: dest_idx, num_weights, {src_idx, inv_idx, weight}... */
+            if (pos + 2u > mrem) { pos = mrem; break; }
+            uint8_t dest_idx = mbase[pos++] & 31u;
+            uint8_t num_w = mbase[pos++];
+            if (pos + (size_t)num_w * 3u > mrem) { pos = mrem; break; }
+            /* Blend weighted rest-pose bone matrices */
+            NsbMat4 blended;
+            memset(&blended, 0, sizeof(blended));
+            for (uint8_t k = 0; k < num_w; ++k) {
+                uint8_t src = mbase[pos++] & 31u;
+                pos++; /* inv_idx */
+                float w = (float)mbase[pos++] / 256.0f;
+                for (int e = 0; e < 16; ++e) blended.m[e] += mtx_stack[src].m[e] * w;
+            }
+            blended.m[15] = 1.0f;
+            mtx_stack[dest_idx] = blended;
+            break;
+        }
+        case 0x0Bu: break;
+        case 0x0Cu: pos += 2u; break;
+        case 0x0Du: pos += 2u; break;
+        default: pos = mrem; break;
+        }
+    }
+}
+
+static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t dl_size,
+                                  float pos_scale, const NsbMat4 mtx_stack[32]) {
     float cur_x = 0.0f, cur_y = 0.0f, cur_z = 0.0f;
     float cur_nx = 0.0f, cur_ny = 1.0f, cur_nz = 0.0f;
     float cur_u = 0.0f, cur_v = 0.0f;
     float cur_r = 0.85f, cur_g = 0.72f, cur_b = 0.58f; /* Warm default tint if no vertex colors */
+    int cur_mtx = 0;
 
     int prim_mode = -1;
     NsbmdVertex ring[4];
@@ -160,6 +358,10 @@ static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t d
 
             bool emit_vtx = false;
             switch (op) {
+            case 0x14u: { /* MTX_RESTORE */
+                cur_mtx = (int)(rd_u32(p) & 31u);
+                break;
+            }
             case 0x20u: { /* COLOR */
                 uint32_t c = rd_u32(p);
                 cur_r = (float)(c & 0x1Fu) / 31.0f;
@@ -243,10 +445,19 @@ static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t d
 
             if (emit_vtx && prim_mode >= 0) {
                 NsbmdVertex v;
-                v.x = cur_x * pos_scale;
-                v.y = cur_y * pos_scale;
-                v.z = cur_z * pos_scale;
-                v.nx = cur_nx; v.ny = cur_ny; v.nz = cur_nz;
+                float lx = cur_x * pos_scale;
+                float ly = cur_y * pos_scale;
+                float lz = cur_z * pos_scale;
+                if (mtx_stack) {
+                    float wp[3], wn[3];
+                    nsb_mat4_mul_pos(&mtx_stack[cur_mtx], lx, ly, lz, wp);
+                    nsb_mat4_mul_dir(&mtx_stack[cur_mtx], cur_nx, cur_ny, cur_nz, wn);
+                    v.x = wp[0]; v.y = wp[1]; v.z = wp[2];
+                    v.nx = wn[0]; v.ny = wn[1]; v.nz = wn[2];
+                } else {
+                    v.x = lx; v.y = ly; v.z = lz;
+                    v.nx = cur_nx; v.ny = cur_ny; v.nz = cur_nz;
+                }
                 v.u = cur_u; v.v = cur_v;
                 v.r = cur_r; v.g = cur_g; v.b = cur_b;
 
@@ -626,6 +837,11 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     if (!out->submeshes) return false;
     out->submesh_count = shp_dict.count;
 
+    uint32_t sbc_off = rd_u32(mbase + 4u);
+    uint32_t mat_off = rd_u32(mbase + 8u);
+    NsbMat4 bone_stack[32];
+    evaluate_bone_matrices(mbase, mrem, sbc_off, bone_stack);
+
     for (uint8_t si = 0; si < shp_dict.count; ++si) {
         uint32_t entry_off = rd_u32(shp_dict.data_entries + (size_t)si * shp_dict.entry_size);
         NsbmdSubmesh *sm = &out->submeshes[si];
@@ -640,12 +856,10 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         uint32_t size_dl = rd_u32(shpd + 12u);
         if (entry_off + ofs_dl + size_dl > shp_rem) continue;
 
-        parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale);
+        parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale, bone_stack);
         sm->vertex_count = out->vertex_count - sm->first_vertex;
     }
 
-    uint32_t sbc_off = rd_u32(mbase + 4u);
-    uint32_t mat_off = rd_u32(mbase + 8u);
     bind_materials_via_sbc(mbase, mrem, sbc_off, mat_off, out);
 
     return out->vertex_count > 0u;

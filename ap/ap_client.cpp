@@ -360,6 +360,32 @@ std::string ApClient::build_say_packet(const std::string &text) const {
     return "[{\"cmd\":\"Say\",\"text\":\"" + text + "\"}]";
 }
 
+int ApClient::handle_incoming_packet(const std::string &json_packet) {
+    /* Minimal zero-dependency parser for Archipelago ReceivedItems frames */
+    if (json_packet.find("\"ReceivedItems\"") == std::string::npos) {
+        return 0;
+    }
+    int received = 0;
+    size_t pos = 0;
+    const std::string key = "\"item\":";
+    while ((pos = json_packet.find(key, pos)) != std::string::npos) {
+        pos += key.size();
+        while (pos < json_packet.size() && (json_packet[pos] == ' ' || json_packet[pos] == '\t')) pos++;
+        uint32_t item_id = 0;
+        bool has_digits = false;
+        while (pos < json_packet.size() && json_packet[pos] >= '0' && json_packet[pos] <= '9') {
+            item_id = item_id * 10u + static_cast<uint32_t>(json_packet[pos] - '0');
+            has_digits = true;
+            pos++;
+        }
+        if (has_digits && item_id >= kApBaseId) {
+            receive_item(item_id, "Multiworld");
+            received++;
+        }
+    }
+    return received;
+}
+
 bool ApClient::can_enter_contest(GameContestType type, GameContestClass cls) const {
     if (cls == GAME_CLASS_BEGINNER) return true;
     int required = static_cast<int>(cls);

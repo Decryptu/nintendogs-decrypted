@@ -64,10 +64,11 @@ public:
     std::string send_chat(const std::string &message);
     std::string request_hint(const std::string &item_or_location);
 
-    /* Archipelago WebSocket JSON protocol packet builders */
+    /* Archipelago WebSocket JSON protocol packet builders & incoming parser */
     std::string build_connect_packet() const;
     std::string build_location_checks_packet(const std::vector<uint32_t> &ap_loc_ids) const;
     std::string build_say_packet(const std::string &text) const;
+    int handle_incoming_packet(const std::string &json_packet);
 
     /* Queries */
     ConnectionState state() const { return state_; }

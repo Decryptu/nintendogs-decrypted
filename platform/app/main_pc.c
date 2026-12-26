@@ -10,6 +10,9 @@
 #include "platform_app.h"
 #include "rom_scene_loader.h"
 #include "scene_runtime.h"
+#ifdef NINTENDOGS_AP
+#include "ap_bridge.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +27,9 @@ typedef struct HostLoopCtx {
     PcEnhancementConfig pc_cfg;
     PcFramePacer pacer;
     SceneRuntime runtime;
+#ifdef NINTENDOGS_AP
+    ApBridgeHandle *ap;
+#endif
     uint64_t last_time_us;
     int width;
     int height;
@@ -49,6 +55,9 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     PlatformInputState in;
     platform_app_get_input(ctx->app, &in);
     scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
+#ifdef NINTENDOGS_AP
+    if (ctx->ap) ap_bridge_poll(ctx->ap);
+#endif
 
     /* Render both DS 2D engines (with BG0 3D composited when active). */
     Ds2dEngine *eng_main = ds2d_get_engine(0);
@@ -98,6 +107,10 @@ int main(int argc, char **argv) {
     const char *list_fs_path = NULL;
     bool headless = false;
     u32 max_frames = 0;
+#ifdef NINTENDOGS_AP
+    bool ap_solo = false;
+    uint64_t ap_solo_seed = 424242ULL;
+#endif
 
     PcEnhancementConfig pc_cfg;
     pc_options_default(&pc_cfg);
@@ -117,6 +130,13 @@ int main(int argc, char **argv) {
             if (strcmp(lay, "stacked") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_STACKED;
             else if (strcmp(lay, "side") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_SIDE_BY_SIDE;
             else pc_cfg.compositor.layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
+#ifdef NINTENDOGS_AP
+        } else if (strcmp(argv[i], "--ap-solo") == 0) {
+            ap_solo = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                ap_solo_seed = strtoull(argv[++i], NULL, 10);
+            }
+#endif
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -182,6 +202,12 @@ int main(int argc, char **argv) {
     ctx.pc_cfg = pc_cfg;
     pc_pacer_init(&ctx.pacer);
     scene_runtime_init(&ctx.runtime, rom != NULL);
+#ifdef NINTENDOGS_AP
+    if (ap_solo) {
+        ctx.ap = ap_bridge_create(&ctx.runtime.gs);
+        if (ctx.ap) ap_bridge_start_solo(ctx.ap, ap_solo_seed);
+    }
+#endif
     ctx.last_time_us = platform_time_us();
     ctx.width = cfg.width;
     ctx.height = cfg.height;
@@ -195,6 +221,9 @@ int main(int argc, char **argv) {
     printf("NitroMain exited cleanly after %u frames (%u VBlanks, phase=%d).\n",
            st->frame_count, st->vblank_irq_count, (int)st->phase);
 
+#ifdef NINTENDOGS_AP
+    if (ctx.ap) ap_bridge_destroy(ctx.ap);
+#endif
     scene_runtime_shutdown(&ctx.runtime);
     platform_app_audio_stop(app);
     FS_HostMountRom(NULL);

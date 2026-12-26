@@ -1,5 +1,6 @@
 add_library(nintendogs_ap STATIC
     ap_client.cpp
+    ap_bridge.cpp
 )
 
 target_include_directories(nintendogs_ap PUBLIC
@@ -13,4 +14,8 @@ target_link_libraries(nintendogs_ap PUBLIC
 
 if(WIN32)
     target_link_libraries(nintendogs_ap PRIVATE winhttp)
+endif()
+
+if(TARGET nintendogs_native)
+    target_link_libraries(nintendogs_native PRIVATE nintendogs_ap)
 endif()

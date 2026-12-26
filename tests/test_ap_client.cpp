@@ -55,6 +55,12 @@ int main() {
     CHECK(ap.build_location_checks_packet({5401000u}).find("5401000") != std::string::npos);
     CHECK(ap.build_say_packet("!hint Flying Disc").find("!hint Flying Disc") != std::string::npos);
 
+    /* Verify incoming ReceivedItems JSON parser */
+    int before_agility = ap.permit_count(GAME_CONTEST_AGILITY);
+    int parsed = ap.handle_incoming_packet("[{\"cmd\":\"ReceivedItems\",\"index\":0,\"items\":[{\"item\":5400002,\"location\":1,\"player\":2}]}]");
+    CHECK(parsed == 1);
+    CHECK(ap.permit_count(GAME_CONTEST_AGILITY) == before_agility + 1);
+
     ap.disconnect();
     std::printf("test_ap_client: all checks passed\n");
     return 0;
