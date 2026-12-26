@@ -20,6 +20,18 @@ static const char *kContestVenuePaths[GAME_CONTEST_COUNT] = {
     "/Field/GP_theater1.nsbmd", /* Obedience Trial */
 };
 
+static const char *kAccePaths[5] = {
+    NULL,
+    "/DogAcce/HeadA.narc",
+    "/DogAcce/GlassA.narc",
+    "/DogAcce/FlowerA.narc",
+    "/DogAcce/CollerA.narc",
+};
+
+static const char *kAcceNames[5] = {
+    "NONE", "HAT", "GLASSES", "FLOWER", "COLLAR"
+};
+
 static const char *kRoomPaths[8] = {
     "/Field/Fld_Room1.nsbmd",
     "/Field/Fld_Room2.nsbmd",
@@ -280,6 +292,7 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->disc_model_loaded) nsbmd_free(&rt->disc_model);
     if (rt->trophy_model_loaded) nsbmd_free(&rt->trophy_model);
     if (rt->sponge_model_loaded) nsbmd_free(&rt->sponge_model);
+    if (rt->acce_model_loaded) nsbmd_free(&rt->acce_model);
     if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
     for (int i = 0; i < 4; ++i) {
         free(rt->rom_sfx_pcm[i]);
@@ -291,6 +304,7 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     rt->disc_model_loaded = false;
     rt->trophy_model_loaded = false;
     rt->sponge_model_loaded = false;
+    rt->acce_model_loaded = false;
     rt->hop_anim_loaded = false;
 }
 
@@ -317,6 +331,11 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
                            aspect, yaw, 12.0f, 2.5f, -0.10f + bob,
                            rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+    if (rt->acce_model_loaded && rt->current_acce_idx > 0) {
+        float acc_y = (rt->current_acce_idx == 4) ? (-0.05f + bob) : (0.36f + bob);
+        nsbmd_draw_gl(&rt->acce_model, r->x, gl_y, r->w, r->h,
+                      aspect, yaw, 12.0f, 3.6f, acc_y, false, false);
+    }
 
     if (rt->toy_model_loaded && rt->toy_throw_timer > 0.0f) {
         float phase = (2.5f - rt->toy_throw_timer) / 2.5f;
@@ -355,7 +374,8 @@ void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
 }
 
 void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
-                              int disc_p, int agility_p, int obedience_p, uint32_t checks) {
+                              int disc_p, int agility_p, int obedience_p,
+                              uint32_t checks, bool goal_done) {
     if (!rt) return;
     rt->ap_hud_active = active;
     rt->ap_hud_solo = is_solo;
@@ -363,6 +383,7 @@ void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
     rt->ap_agility_permits = agility_p;
     rt->ap_obedience_permits = obedience_p;
     rt->ap_checked_locations = checks;
+    rt->ap_goal_done = goal_done;
 }
 
 void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int window_h) {
@@ -467,12 +488,16 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
     /* Archipelago Live Tracker Pill (below top-left panel when active) */
     if (rt->ap_hud_active) {
         char ap_line[96];
-        snprintf(ap_line, sizeof(ap_line), "AP %s | D:%d A:%d O:%d | CHK:%u",
+        snprintf(ap_line, sizeof(ap_line), "AP %s | D:%d A:%d O:%d | CHK:%u%s",
                  rt->ap_hud_solo ? "SOLO" : "LIVE",
                  rt->ap_disc_permits, rt->ap_agility_permits, rt->ap_obedience_permits,
-                 rt->ap_checked_locations);
-        hud_draw_rect(12.0f, panel_h + 18.0f, 380.0f, 28.0f, 0.12f, 0.10f, 0.24f, 0.86f);
-        hud_draw_text(22.0f, panel_h + 26.0f, 1.5f, ap_line, 0.78f, 0.72f, 1.0f, 1.0f);
+                 rt->ap_checked_locations,
+                 rt->ap_goal_done ? " [GOAL!]" : "");
+        hud_draw_rect(12.0f, panel_h + 18.0f, 380.0f, 28.0f,
+                      rt->ap_goal_done ? 0.14f : 0.12f,
+                      rt->ap_goal_done ? 0.34f : 0.10f,
+                      0.24f, 0.88f);
+        hud_draw_text(22.0f, panel_h + 26.0f, 1.5f, ap_line, 0.78f, 0.92f, 1.0f, 1.0f);
     }
 
     /* Bottom controls bar */
@@ -499,7 +524,7 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
         snprintf(opt_lines[2], sizeof(opt_lines[2]), "3. TOGGLE TARGET FPS (60 / 30)");
         snprintf(opt_lines[3], sizeof(opt_lines[3]), "4. BGM MUSIC: %s", rt->bgm_muted ? "MUTED" : "ON");
         snprintf(opt_lines[4], sizeof(opt_lines[4]), "5. RTC TIME SKIP (+1 HOUR)");
-        snprintf(opt_lines[5], sizeof(opt_lines[5]), "6. RTC RESET CLOCK");
+        snprintf(opt_lines[5], sizeof(opt_lines[5]), "6. DOG ACCESSORY: %s", kAcceNames[rt->current_acce_idx % 5]);
         snprintf(opt_lines[6], sizeof(opt_lines[6]), "7. NO-MIC TRICK: %s",
                  ds_voice_command_name((DsVoiceCommand)rt->next_trick_idx));
         snprintf(opt_lines[7], sizeof(opt_lines[7]), "8. SAVE CARD + NINTENDOGS.INI");
@@ -590,10 +615,18 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 pc_rtc_skip_hours(pc_cfg, 1);
                 scene_runtime_show_toast(rt, "RTC SKIPPED +1 HOUR!");
                 break;
-            case 5:
-                pc_rtc_reset_offset(pc_cfg);
-                scene_runtime_show_toast(rt, "RTC CLOCK RESET!");
+            case 5: {
+                rt->current_acce_idx = (rt->current_acce_idx + 1) % 5;
+                if (rt->acce_model_loaded) {
+                    nsbmd_free(&rt->acce_model);
+                    rt->acce_model_loaded = false;
+                }
+                if (kAccePaths[rt->current_acce_idx]) {
+                    rt->acce_model_loaded = rom_load_nsbmd_model(kAccePaths[rt->current_acce_idx], &rt->acce_model);
+                }
+                scene_runtime_show_toast(rt, kAcceNames[rt->current_acce_idx]);
                 break;
+            }
             case 6: {
                 int dog = rt->gs.selected_dog;
                 DsVoiceCommand cmd = (DsVoiceCommand)rt->next_trick_idx;

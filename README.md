@@ -1,27 +1,66 @@
 # Nintendogs Decrypted
 
-A native PC port of **Nintendogs (Nintendo DS, 2005)** with the [Archipelago](https://archipelago.gg) multiworld randomizer built in, targeting native **16:9 widescreen** and **60 FPS**.
+A standalone native PC port of **Nintendogs (Nintendo DS, 2005)** with native **16:9 / 21:9 widescreen**, **60 FPS** presentation, **PC microphone + No-Mic voice fallback**, and **Archipelago** multiworld randomizer (`nintendogs.apworld` + native C++ client + **Play Solo**) built in.
 
-- **No emulator required for players:** compiled natively in C/C++, building on the [liolu/nintendogs](https://github.com/liolu/nintendogs) decompilation alongside a PC Nitro SDK and DS 3D/2D graphics layer.
-- **Bring your own ROM:** this repository contains no retail game assets or ROMs. Players supply their own legally dumped Nintendo DS ROM (**Nintendogs: Dachshund & Friends, USA `ADGE`** first, with other editions planned).
+- **No emulator required:** compiled natively in C11 / C++20 with clean-room Nitro SDK shims, DS 2D (`G2_*`) and 3D (`G3_*` / `NSBMD` / `NSBCA`) renderers, `SDAT` (`SWAR`/`SWAV` + `SSEQ`) audio, and OpenGL presentation.
+- **Bring your own ROM:** this repository contains no retail game assets or ROMs. Place your legally dumped Nintendo DS ROM in `assets/nintendogs-dachshund-usa.nds` (gitignored). Multi-edition detection supports *Dachshund & Friends*, *Chihuahua & Friends*, *Lab & Friends*, *Shiba & Friends*, *Dalmatian & Friends*, and *Best Friends*.
 
-> **Status:** Early bring-up (Milestone 0 — project scaffold, architecture, and reference setup). See [ROADMAP.md](ROADMAP.md) for the milestone plan and current next tasks, and [DEVELOPMENT.md](DEVELOPMENT.md) to start contributing.
+## Features
 
-## Planned Features
+- **Native 16:9 / 21:9 Widescreen & Flexible Dual-Screen Layouts:** 16:9 Main + Picture-in-Picture, Classic Stacked, and Side-by-Side (`--layout pip|stacked|side` or press `Q` in-game).
+- **Real Retail 2D, 3D & Audio Decoding:** Loads `NARC` / LZ77 / RLE / Huffman, `NCLR`/`NCGR`/`NSCR` 2D backgrounds, 30-bone skinned `NSBMD` (`MDL0` + `TEX0`) dog/room/toy/accessory models across all 20 breeds & 8 interiors, `NSBCA` animations, and `SDAT` `SWAR`/`SWAV` SFX + `SSEQ` background music.
+- **60 FPS Presentation & QoL:** Decoupled 60 FPS rendering over 30 Hz simulation, live PC microphone capture (`waveIn`) + 10-command **No-Mic Voice Trick Picker**, RTC time-skip, persistent `nintendogs.ini`, and checksummed Nitro `CARD` saves with rolling backups.
+- **Built-in Archipelago Multiworld & Play Solo (`-DNINTENDOGS_AP=ON`):** Live WinHTTP WebSocket client (`--ap-connect host:port slot [pass]`), offline deterministic **Play Solo** (`--ap-solo [seed]`), live in-game HUD tracker & item toasts, `nintendogs.apworld`, and static Player Hub in [`site/`](site/index.html).
 
-- **Native PC executable** (Windows, Linux, macOS) with zero external emulator configuration.
-- **Native 16:9 / ultrawide 3D rendering** with clean, un-stretched 2D UI and flexible dual-screen / single-screen PiP layouts.
-- **60 FPS mode** (decoupled rendering/interpolation or 60 Hz simulation patching over the original 30 FPS DS target).
-- **Mouse-to-touch & PC microphone support**, plus an optional button/menu fallback for voice commands and tricks for players without a microphone.
-- **Built-in Archipelago multiworld client** with in-game connection setup, room chat, hints, and **Play Solo** mode.
-- **Real-time clock (RTC) controls** (optional time-skip / fast-forward for Archipelago pacing) and automatic save backups.
+## Building
 
-## Contributing & Development
+```bash
+# Vanilla native port (zero Archipelago dependencies)
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for repository layout, publication rules, Nintendo IP guidelines, and how to fetch the local reference repositories (`python tools/fetch_references.py`).
+# Archipelago Multiworld + Play Solo build
+cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON
+cmake --build build-ap
+ctest --test-dir build-ap --output-on-failure
 
-See [ROADMAP.md](ROADMAP.md) for the ordered milestone checklist and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical design.
+# Archipelago world unit tests & clean release packager
+pytest apworld/tests -v
+python tools/package_release.py
+```
 
-## License
+## Running
 
-MIT — see [LICENSE](LICENSE). This project is an independent clean-room porting effort and is not affiliated with or endorsed by Nintendo.
+```bash
+# Launch with assets/nintendogs-dachshund-usa.nds
+./build/platform/app/nintendogs_native
+
+# Launch Archipelago Play Solo (offline randomized seed)
+./build-ap/platform/app/nintendogs_native --ap-solo 12345
+
+# Connect to a live Archipelago multiworld room
+./build-ap/platform/app/nintendogs_native --ap-connect archipelago.gg:38281 Trainer1
+
+# Inspect NitroFS files inside your ROM
+./build/platform/app/nintendogs_native --list-fs /DogArc
+```
+
+### Controls
+- **Mouse Click / Drag:** Pet puppy, scrub in Bath Room, select menu items, time Contest meter
+- **`Enter` / `Z`:** Confirm / Feed & Water / Compete
+- **`X`:** Back / Brush & Wash
+- **`A`:** Throw 3D Tennis Ball
+- **`S`:** Trigger No-Mic Voice Trick
+- **`Arrow Keys`:** Orbit 3D camera (Left/Right), switch unlocked breeds or menu items (Up/Down)
+- **`W`:** Go for a Walk in the Park
+- **`Q`:** Cycle Screen Layout (`16:9 PiP` / `Stacked` / `Side-by-Side`)
+- **`Backspace` (`SELECT`):** Open in-game **PC Options / QoL / RTC / Dog Accessories / No-Mic Trick Picker** overlay
+
+## Documentation & License
+
+- [ROADMAP.md](ROADMAP.md) — milestone progress (M0–M6 complete)
+- [DEVELOPMENT.md](DEVELOPMENT.md) — coding standards, Nintendo IP rules, and reference repo setup
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) & [docs/ARCHIPELAGO.md](docs/ARCHIPELAGO.md) — technical architecture & randomizer spec
+
+MIT — see [LICENSE](LICENSE). Independent clean-room porting effort; not affiliated with or endorsed by Nintendo.

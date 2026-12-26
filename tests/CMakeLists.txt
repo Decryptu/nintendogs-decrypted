@@ -46,6 +46,10 @@ add_executable(test_config_and_breeds test_config_and_breeds.c)
 target_link_libraries(test_config_and_breeds PRIVATE nintendogs_game)
 add_test(NAME test_config_and_breeds COMMAND test_config_and_breeds)
 
+add_executable(test_save_compat test_save_compat.c)
+target_link_libraries(test_save_compat PRIVATE nintendogs_game)
+add_test(NAME test_save_compat COMMAND test_save_compat)
+
 if(NINTENDOGS_AP)
     add_executable(test_ap_client test_ap_client.cpp)
     target_link_libraries(test_ap_client PRIVATE nintendogs_ap)

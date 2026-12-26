@@ -55,6 +55,11 @@ void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *
     }
 }
 
+void ap_bridge_request_hint(ApBridgeHandle *h, const char *item_name) {
+    if (!h || !item_name) return;
+    h->client.request_hint(item_name);
+}
+
 void ap_bridge_get_hud_status(const ApBridgeHandle *h, ApHudStatus *out) {
     if (!out) return;
     out->active = false;

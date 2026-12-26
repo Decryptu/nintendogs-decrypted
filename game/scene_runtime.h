@@ -50,6 +50,9 @@ typedef struct SceneRuntime {
     NsbmdModel trophy_model;
     bool sponge_model_loaded;
     NsbmdModel sponge_model;
+    bool acce_model_loaded;
+    NsbmdModel acce_model;
+    int current_acce_idx; /* 0=None, 1=Hat, 2=Glasses, 3=Flower, 4=Collar */
     float toy_throw_timer;
     float contest_meter_phase; /* 0..1 oscillating accuracy bar */
     float trophy_showcase_timer;
@@ -81,6 +84,7 @@ typedef struct SceneRuntime {
     int ap_agility_permits;
     int ap_obedience_permits;
     uint32_t ap_checked_locations;
+    bool ap_goal_done;
 } SceneRuntime;
 
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);
@@ -88,7 +92,8 @@ void scene_runtime_shutdown(SceneRuntime *rt);
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene);
 void scene_runtime_show_toast(SceneRuntime *rt, const char *msg);
 void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
-                              int disc_p, int agility_p, int obedience_p, uint32_t checks);
+                              int disc_p, int agility_p, int obedience_p,
+                              uint32_t checks, bool goal_done);
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec);
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,

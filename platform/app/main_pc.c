@@ -29,6 +29,8 @@ typedef struct HostLoopCtx {
     PcEnhancementConfig pc_cfg;
     PcFramePacer pacer;
     SceneRuntime runtime;
+    int active_sseq_idx;
+    bool rom_mounted;
 #ifdef NINTENDOGS_AP
     ApBridgeHandle *ap;
 #endif
@@ -74,6 +76,10 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         sseq_player_set_muted(&g_bgm_player, ctx->runtime.bgm_muted);
         ctx->runtime.bgm_mute_dirty = false;
     }
+    if (ctx->rom_mounted && ctx->runtime.requested_sseq_idx != ctx->active_sseq_idx) {
+        ctx->active_sseq_idx = ctx->runtime.requested_sseq_idx;
+        rom_load_sdat_sseq((uint32_t)ctx->active_sseq_idx, &g_bgm_player);
+    }
 #ifdef NINTENDOGS_AP
     if (ctx->ap) {
         ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
@@ -81,7 +87,8 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         ap_bridge_get_hud_status(ctx->ap, &ahs);
         scene_runtime_set_ap_hud(&ctx->runtime, ahs.active, ahs.is_solo,
                                  ahs.disc_permits, ahs.agility_permits,
-                                 ahs.obedience_permits, ahs.checked_locations);
+                                 ahs.obedience_permits, ahs.checked_locations,
+                                 ahs.goal_done);
     }
 #endif
 
@@ -243,6 +250,8 @@ int main(int argc, char **argv) {
     memset(&ctx, 0, sizeof(ctx));
     ctx.app = app;
     ctx.pc_cfg = pc_cfg;
+    ctx.active_sseq_idx = 0;
+    ctx.rom_mounted = (rom != NULL);
     pc_pacer_init(&ctx.pacer);
     scene_runtime_init(&ctx.runtime, rom != NULL);
 #ifdef NINTENDOGS_AP

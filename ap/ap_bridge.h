@@ -18,6 +18,7 @@ bool ap_bridge_start_solo(ApBridgeHandle *h, uint64_t seed);
 bool ap_bridge_connect_live(ApBridgeHandle *h, const char *host, uint16_t port,
                             const char *slot_name, const char *password, bool use_tls);
 void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *ud), void *ud);
+void ap_bridge_request_hint(ApBridgeHandle *h, const char *item_name);
 
 typedef struct ApHudStatus {
     bool active;
