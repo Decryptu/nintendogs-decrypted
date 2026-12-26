@@ -55,4 +55,25 @@ void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *
     }
 }
 
+void ap_bridge_get_hud_status(const ApBridgeHandle *h, ApHudStatus *out) {
+    if (!out) return;
+    out->active = false;
+    out->is_solo = false;
+    out->disc_permits = 0;
+    out->agility_permits = 0;
+    out->obedience_permits = 0;
+    out->checked_locations = 0;
+    out->goal_done = false;
+    if (!h) return;
+    auto st = h->client.state();
+    out->active = (st == nintendogs::ap::ConnectionState::Connected ||
+                   st == nintendogs::ap::ConnectionState::SoloOffline);
+    out->is_solo = (st == nintendogs::ap::ConnectionState::SoloOffline);
+    out->disc_permits = h->client.permit_count(GAME_CONTEST_DISC);
+    out->agility_permits = h->client.permit_count(GAME_CONTEST_AGILITY);
+    out->obedience_permits = h->client.permit_count(GAME_CONTEST_OBEDIENCE);
+    out->checked_locations = static_cast<uint32_t>(h->client.checked_location_count());
+    out->goal_done = h->client.is_goal_completed();
+}
+
 } // extern "C"

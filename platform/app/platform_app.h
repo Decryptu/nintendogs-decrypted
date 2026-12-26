@@ -80,6 +80,11 @@ void platform_app_set_input(PlatformApp *app, const PlatformInputState *in);
 bool platform_app_audio_start(PlatformApp *app, uint32_t sample_rate, PlatformAudioCallback cb, void *userdata);
 void platform_app_audio_stop(PlatformApp *app);
 
+/* Live PC microphone capture lifecycle (mono 16-bit PCM at sample_rate, e.g. 8000 Hz). */
+typedef void (*PlatformMicCallback)(const int16_t *mono_samples, size_t sample_count, void *userdata);
+bool platform_app_mic_start(PlatformApp *app, uint32_t sample_rate, PlatformMicCallback cb, void *userdata);
+void platform_app_mic_stop(PlatformApp *app);
+
 /* High-resolution monotonic clock and sleep. */
 uint64_t platform_time_us(void);
 void platform_sleep_ms(uint32_t ms);

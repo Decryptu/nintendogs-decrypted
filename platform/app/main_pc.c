@@ -40,6 +40,10 @@ static void host_audio_callback(int16_t *stereo_frames, size_t frame_count, void
     ds_audio_mix((DsAudioMixer *)userdata, stereo_frames, frame_count);
 }
 
+static void host_mic_callback(const int16_t *mono_samples, size_t sample_count, void *userdata) {
+    ds_mic_push_samples((DsMicState *)userdata, mono_samples, sample_count);
+}
+
 #ifdef NINTENDOGS_AP
 static void ap_toast_cb(const char *text, void *ud) {
     scene_runtime_show_toast((SceneRuntime *)ud, text);
@@ -62,7 +66,14 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     platform_app_get_input(ctx->app, &in);
     scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
 #ifdef NINTENDOGS_AP
-    if (ctx->ap) ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
+    if (ctx->ap) {
+        ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
+        ApHudStatus ahs;
+        ap_bridge_get_hud_status(ctx->ap, &ahs);
+        scene_runtime_set_ap_hud(&ctx->runtime, ahs.active, ahs.is_solo,
+                                 ahs.disc_permits, ahs.agility_permits,
+                                 ahs.obedience_permits, ahs.checked_locations);
+    }
 #endif
 
     /* Render both DS 2D engines (with BG0 3D composited when active). */
@@ -202,6 +213,7 @@ int main(int argc, char **argv) {
 
     NITRO_HostBindPlatformApp(app);
     platform_app_audio_start(app, DS_AUDIO_SAMPLE_RATE, host_audio_callback, ds_audio_get_mixer());
+    platform_app_mic_start(app, 8000u, host_mic_callback, ds_mic_get_state());
     if (rom) {
         FS_HostMountRom(rom);
         RomSceneSummary rs = rom_load_title_scene();
@@ -259,6 +271,7 @@ int main(int argc, char **argv) {
     if (ctx.ap) ap_bridge_destroy(ctx.ap);
 #endif
     scene_runtime_shutdown(&ctx.runtime);
+    platform_app_mic_stop(app);
     platform_app_audio_stop(app);
     FS_HostMountRom(NULL);
     NITRO_HostBindPlatformApp(NULL);

@@ -19,6 +19,18 @@ bool ap_bridge_connect_live(ApBridgeHandle *h, const char *host, uint16_t port,
                             const char *slot_name, const char *password, bool use_tls);
 void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *ud), void *ud);
 
+typedef struct ApHudStatus {
+    bool active;
+    bool is_solo;
+    int disc_permits;
+    int agility_permits;
+    int obedience_permits;
+    uint32_t checked_locations;
+    bool goal_done;
+} ApHudStatus;
+
+void ap_bridge_get_hud_status(const ApBridgeHandle *h, ApHudStatus *out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -23,6 +23,10 @@ struct PlatformApp {
     uint32_t audio_sample_rate;
     bool audio_running;
 
+    PlatformMicCallback mic_cb;
+    void *mic_userdata;
+    bool mic_running;
+
 #ifdef _WIN32
     HWND hwnd;
     HDC hdc;
@@ -34,6 +38,11 @@ struct PlatformApp {
     WAVEHDR wave_hdr[2];
     int16_t wave_buf[2][1024 * 2];
     bool wave_open;
+
+    HWAVEIN wave_in;
+    WAVEHDR mic_hdr[2];
+    int16_t mic_buf[2][512];
+    bool mic_open;
 #endif
 };
 
@@ -288,6 +297,15 @@ bool platform_app_poll(PlatformApp *app) {
             }
         }
     }
+    if (app->mic_open && app->mic_running && app->mic_cb) {
+        for (int i = 0; i < 2; ++i) {
+            if (app->mic_hdr[i].dwFlags & WHDR_DONE) {
+                size_t got = app->mic_hdr[i].dwBytesRecorded / sizeof(int16_t);
+                if (got > 0u) app->mic_cb(app->mic_buf[i], got, app->mic_userdata);
+                waveInAddBuffer(app->wave_in, &app->mic_hdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
 #endif
     return !app->should_quit;
 }
@@ -371,4 +389,53 @@ void platform_app_audio_stop(PlatformApp *app) {
     app->audio_running = false;
     app->audio_cb = NULL;
     app->audio_userdata = NULL;
+}
+
+bool platform_app_mic_start(PlatformApp *app, uint32_t sample_rate, PlatformMicCallback cb, void *userdata) {
+    if (!app || sample_rate == 0 || !cb) return false;
+    app->mic_cb = cb;
+    app->mic_userdata = userdata;
+    app->mic_running = true;
+
+#ifdef _WIN32
+    if (!app->cfg.headless && !app->mic_open) {
+        WAVEFORMATEX wf;
+        memset(&wf, 0, sizeof(wf));
+        wf.wFormatTag = WAVE_FORMAT_PCM;
+        wf.nChannels = 1;
+        wf.nSamplesPerSec = sample_rate;
+        wf.wBitsPerSample = 16;
+        wf.nBlockAlign = 2;
+        wf.nAvgBytesPerSec = sample_rate * 2;
+        if (waveInOpen(&app->wave_in, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+            app->mic_open = true;
+            for (int i = 0; i < 2; ++i) {
+                memset(&app->mic_hdr[i], 0, sizeof(WAVEHDR));
+                app->mic_hdr[i].lpData = (LPSTR)app->mic_buf[i];
+                app->mic_hdr[i].dwBufferLength = (DWORD)sizeof(app->mic_buf[i]);
+                waveInPrepareHeader(app->wave_in, &app->mic_hdr[i], sizeof(WAVEHDR));
+                waveInAddBuffer(app->wave_in, &app->mic_hdr[i], sizeof(WAVEHDR));
+            }
+            waveInStart(app->wave_in);
+        }
+    }
+#endif
+    return true;
+}
+
+void platform_app_mic_stop(PlatformApp *app) {
+    if (!app) return;
+#ifdef _WIN32
+    if (app->mic_open) {
+        waveInReset(app->wave_in);
+        for (int i = 0; i < 2; ++i) {
+            waveInUnprepareHeader(app->wave_in, &app->mic_hdr[i], sizeof(WAVEHDR));
+        }
+        waveInClose(app->wave_in);
+        app->mic_open = false;
+    }
+#endif
+    app->mic_running = false;
+    app->mic_cb = NULL;
+    app->mic_userdata = NULL;
 }

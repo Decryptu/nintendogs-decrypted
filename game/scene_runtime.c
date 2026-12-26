@@ -26,6 +26,22 @@ static const char *kStarterBreedNames[6] = {
     "Pug", "Siberian Husky", "Shih Tzu"
 };
 
+static const char *kRoomPaths[8] = {
+    "/Field/Fld_Room1.nsbmd",
+    "/Field/Fld_Room2.nsbmd",
+    "/Field/Fld_Room3.nsbmd",
+    "/Field/Fld_Room4.nsbmd",
+    "/Field/Fld_Room5.nsbmd",
+    "/Field/Fld_Room6.nsbmd",
+    "/Field/Fld_Room7.nsbmd",
+    "/Field/Fld_Room8.nsbmd",
+};
+
+static const char *kRoomNames[8] = {
+    "American", "Seaside", "Country", "Desktop",
+    "Japanese", "Northern", "Studio", "Outer Space"
+};
+
 static int16_t g_sfx_chime[2048];
 static bool g_sfx_built = false;
 
@@ -179,16 +195,18 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/cns_home.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
-        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->current_room_idx % 8], &rt->room_model);
         GX_SetVisiblePlane(GX_GetVisiblePlane() | GX_PLANEMASK_BG0);
         break;
     case SCENE_WALK_MAP:
+        rt->walk_steps_taken = 0;
         rom_load_2d_narc_to_engine("/2D/map.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/map_00.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Park1.nsbmd", &rt->room_model);
         break;
     case SCENE_CONTEST_ARENA:
+        rt->contest_meter_phase = 0.0f;
         rom_load_2d_narc_to_engine("/2D/cns_compe_select.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/cns_dog_info_compe.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
@@ -211,8 +229,10 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     if (rom_mounted) {
         rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[0], &rt->dog_model);
-        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Fld_Room1.nsbmd", &rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[0], &rt->room_model);
         rt->toy_model_loaded = rom_load_nsbmd_model("/Item/BallA.narc", &rt->toy_model);
+        rt->disc_model_loaded = rom_load_nsbmd_model("/Item/FrisbeeA.narc", &rt->disc_model);
+        rt->trophy_model_loaded = rom_load_nsbmd_model("/Item/TrophyGD.narc", &rt->trophy_model);
         rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
         int sfx_loaded = 0;
         for (uint32_t si = 0; si < 4u; ++si) {
@@ -220,10 +240,10 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
                 sfx_loaded++;
             }
         }
-        printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex), Toy=%s (%u verts)\n",
+        printf("3D Models: Dachshund=%s (%u verts, %u tex), Room=%s (%u verts, %u tex), Ball=%u, Disc=%u, Trophy=%u\n",
                rt->dog_model_loaded ? "OK" : "N/A", rt->dog_model.vertex_count, rt->dog_model.texture_count,
                rt->room_model_loaded ? "OK" : "N/A", rt->room_model.vertex_count, rt->room_model.texture_count,
-               rt->toy_model_loaded ? "OK" : "N/A", rt->toy_model.vertex_count);
+               rt->toy_model.vertex_count, rt->disc_model.vertex_count, rt->trophy_model.vertex_count);
         printf("Retail Anim/SFX: NSBCA '%s'=%s (%u frames, %u bones), SWAR[0]=%d/4 samples loaded\n",
                rt->hop_anim_loaded ? rt->hop_anim.name : "none",
                rt->hop_anim_loaded ? "OK" : "N/A",
@@ -238,6 +258,8 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
     if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
     if (rt->toy_model_loaded) nsbmd_free(&rt->toy_model);
+    if (rt->disc_model_loaded) nsbmd_free(&rt->disc_model);
+    if (rt->trophy_model_loaded) nsbmd_free(&rt->trophy_model);
     if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
     for (int i = 0; i < 4; ++i) {
         free(rt->rom_sfx_pcm[i]);
@@ -246,6 +268,8 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     rt->dog_model_loaded = false;
     rt->room_model_loaded = false;
     rt->toy_model_loaded = false;
+    rt->disc_model_loaded = false;
+    rt->trophy_model_loaded = false;
     rt->hop_anim_loaded = false;
 }
 
@@ -276,8 +300,14 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         float phase = (2.5f - rt->toy_throw_timer) / 2.5f;
         float arc_y = fabsf(sinf(phase * 3.14159265f * 3.0f)) * 0.55f * (1.0f - phase * 0.5f);
         float spin = phase * 720.0f;
-        nsbmd_draw_gl(&rt->toy_model, r->x, gl_y, r->w, r->h,
+        NsbmdModel *prop = (rt->scene == SCENE_CONTEST_ARENA && rt->disc_model_loaded)
+                               ? &rt->disc_model : &rt->toy_model;
+        nsbmd_draw_gl(prop, r->x, gl_y, r->w, r->h,
                       aspect, spin, 20.0f, 3.8f, -0.35f + arc_y, false, false);
+    }
+    if (rt->trophy_model_loaded && rt->trophy_showcase_timer > 0.0f) {
+        nsbmd_draw_gl(&rt->trophy_model, r->x, gl_y, r->w, r->h,
+                      aspect, rt->anim_time * 120.0f, 15.0f, 3.0f, 0.25f, true, false);
     }
 }
 
@@ -297,6 +327,17 @@ void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
     rt->toast_timer = 3.0f;
 }
 
+void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
+                              int disc_p, int agility_p, int obedience_p, uint32_t checks) {
+    if (!rt) return;
+    rt->ap_hud_active = active;
+    rt->ap_hud_solo = is_solo;
+    rt->ap_disc_permits = disc_p;
+    rt->ap_agility_permits = agility_p;
+    rt->ap_obedience_permits = obedience_p;
+    rt->ap_checked_locations = checks;
+}
+
 void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int window_h) {
     if (!rt || window_w <= 0 || window_h <= 0) return;
 
@@ -304,43 +345,87 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
     /* Top-left status panel */
     static const char *kSceneNames[6] = {
-        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM", "WALK MAP", "CONTEST ARENA"
+        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM", "WALK PARK", "CONTEST ARENA"
     };
     const char *sname = kSceneNames[(int)rt->scene % 6];
 
-    hud_draw_rect(12.0f, 12.0f, 360.0f, (rt->scene == SCENE_HOME_ROOM) ? 104.0f : 44.0f,
-                  0.06f, 0.08f, 0.11f, 0.78f);
+    float panel_h = (rt->scene == SCENE_HOME_ROOM) ? 126.0f : 44.0f;
+    hud_draw_rect(12.0f, 12.0f, 380.0f, panel_h, 0.06f, 0.08f, 0.11f, 0.78f);
     hud_draw_text(22.0f, 22.0f, 2.0f, sname, 0.35f, 0.88f, 0.76f, 1.0f);
 
     if (rt->scene == SCENE_HOME_ROOM && rt->gs.selected_dog >= 0) {
         const GameDog *d = &rt->gs.dogs[rt->gs.selected_dog];
         char line[96];
-        snprintf(line, sizeof(line), "%s | $%u | %u TP", d->name, rt->gs.cash, rt->gs.trainer_points);
-        hud_draw_text(22.0f, 44.0f, 1.8f, line, 0.95f, 0.96f, 0.98f, 1.0f);
+        snprintf(line, sizeof(line), "%s | %s | $%u | %u TP",
+                 d->name, kRoomNames[rt->current_room_idx % 8], rt->gs.cash, rt->gs.trainer_points);
+        hud_draw_text(22.0f, 44.0f, 1.6f, line, 0.95f, 0.96f, 0.98f, 1.0f);
 
-        hud_draw_text(22.0f, 68.0f, 1.4f, "FOOD", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(64.0f, 68.0f, 100.0f, 10.0f, (float)d->hunger / 100.0f, 0.95f, 0.65f, 0.25f);
-        hud_draw_text(180.0f, 68.0f, 1.4f, "CLEAN", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(232.0f, 68.0f, 120.0f, 10.0f, (float)d->cleanliness / 100.0f, 0.35f, 0.78f, 0.98f);
+        hud_draw_text(22.0f, 66.0f, 1.4f, "FOOD", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(64.0f, 66.0f, 105.0f, 10.0f, (float)d->hunger / 100.0f, 0.95f, 0.65f, 0.25f);
+        hud_draw_text(182.0f, 66.0f, 1.4f, "CLEAN", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(236.0f, 66.0f, 138.0f, 10.0f, (float)d->cleanliness / 100.0f, 0.35f, 0.78f, 0.98f);
 
-        hud_draw_text(22.0f, 88.0f, 1.4f, "LOVE", 0.8f, 0.85f, 0.9f, 1.0f);
-        hud_draw_bar(64.0f, 88.0f, 288.0f, 10.0f, (float)d->affection / 1000.0f, 0.96f, 0.42f, 0.62f);
+        hud_draw_text(22.0f, 86.0f, 1.4f, "LOVE", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(64.0f, 86.0f, 310.0f, 10.0f, (float)d->affection / 1000.0f, 0.96f, 0.42f, 0.62f);
+
+        /* Live PC Microphone / No-Mic Fallback level meter */
+        float mic_lvl = ds_mic_get_rms_level(ds_mic_get_state(), 256u) * 3.0f;
+        hud_draw_text(22.0f, 106.0f, 1.4f, "MIC", 0.8f, 0.85f, 0.9f, 1.0f);
+        hud_draw_bar(64.0f, 106.0f, 310.0f, 10.0f, mic_lvl, 0.35f, 0.92f, 0.55f);
+    }
+
+    /* Interactive Contest Accuracy Meter */
+    if (rt->scene == SCENE_CONTEST_ARENA) {
+        float mw = 360.0f;
+        float mx = ((float)window_w - mw) * 0.5f;
+        float my = (float)window_h - 86.0f;
+        hud_draw_rect(mx - 10.0f, my - 24.0f, mw + 20.0f, 50.0f, 0.06f, 0.08f, 0.11f, 0.84f);
+        hud_draw_text(mx, my - 18.0f, 1.5f, "TIMING METER - CLICK/ENTER AT GREEN CENTER!", 0.95f, 0.96f, 0.98f, 1.0f);
+        hud_draw_rect(mx, my, mw, 18.0f, 0.18f, 0.20f, 0.24f, 0.95f);
+        /* Green sweet spot in center */
+        hud_draw_rect(mx + mw * 0.40f, my, mw * 0.20f, 18.0f, 0.20f, 0.80f, 0.45f, 0.90f);
+        /* Moving cursor */
+        float cursor_x = mx + rt->contest_meter_phase * (mw - 8.0f);
+        hud_draw_rect(cursor_x, my - 2.0f, 8.0f, 22.0f, 1.0f, 0.95f, 0.25f, 1.0f);
+    }
+
+    /* Interactive Walk Progress Bar */
+    if (rt->scene == SCENE_WALK_MAP) {
+        float ww = 320.0f;
+        float wx = ((float)window_w - ww) * 0.5f;
+        float wy = (float)window_h - 80.0f;
+        hud_draw_rect(wx - 10.0f, wy - 24.0f, ww + 20.0f, 44.0f, 0.06f, 0.08f, 0.11f, 0.84f);
+        hud_draw_text(wx, wy - 18.0f, 1.5f, "PARK WALK - CLICK/ENTER FOR PRESENT BOXES!", 0.95f, 0.96f, 0.98f, 1.0f);
+        hud_draw_bar(wx, wy, ww, 14.0f, (float)rt->walk_steps_taken / 3.0f, 0.35f, 0.88f, 0.65f);
+    }
+
+    /* Archipelago Live Tracker Pill (below top-left panel when active) */
+    if (rt->ap_hud_active) {
+        char ap_line[96];
+        snprintf(ap_line, sizeof(ap_line), "AP %s | D:%d A:%d O:%d | CHK:%u",
+                 rt->ap_hud_solo ? "SOLO" : "LIVE",
+                 rt->ap_disc_permits, rt->ap_agility_permits, rt->ap_obedience_permits,
+                 rt->ap_checked_locations);
+        hud_draw_rect(12.0f, panel_h + 18.0f, 380.0f, 28.0f, 0.12f, 0.10f, 0.24f, 0.86f);
+        hud_draw_text(22.0f, panel_h + 26.0f, 1.5f, ap_line, 0.78f, 0.72f, 1.0f, 1.0f);
     }
 
     /* Bottom controls bar */
     hud_draw_rect(0.0f, (float)window_h - 32.0f, (float)window_w, 32.0f, 0.05f, 0.07f, 0.10f, 0.82f);
     const char *hint = "CLICK/ENTER: CONTINUE  |  Q: LAYOUT";
-    if (rt->scene == SCENE_HOME_ROOM) {
-        hint = "CLICK: PET | Z: FEED | X: WASH | A: TOY | S: TRICK | UP/DN: BREED | L/R: CAM | W: WALK | ENTER: CONTEST | BKSP: SAVE | Q: LAYOUT";
+    if (rt->scene == SCENE_KENNEL_ADOPT) {
+        hint = "UP/DOWN: PREVIEW BREED | CLICK/ENTER: ADOPT PUPPY | X: BACK | Q: LAYOUT";
+    } else if (rt->scene == SCENE_HOME_ROOM) {
+        hint = "CLICK: PET | Z: FEED | X: WASH | A: BALL | S: TRICK | UP/DN: BREED | L/R: CAM | W: WALK | ENTER: CONTEST | BKSP: SAVE | Q: LAYOUT";
     }
-    hud_draw_text(14.0f, (float)window_h - 22.0f, 1.5f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
+    hud_draw_text(14.0f, (float)window_h - 22.0f, 1.45f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
 
     /* Top-center toast notification */
     if (rt->toast_timer > 0.0f && rt->toast_text[0] != '\0') {
-        float tw = 420.0f;
+        float tw = 440.0f;
         float tx = ((float)window_w - tw) * 0.5f;
         hud_draw_rect(tx, 14.0f, tw, 34.0f, 0.10f, 0.28f, 0.24f, 0.92f);
-        hud_draw_text(tx + 14.0f, 24.0f, 1.8f, rt->toast_text, 0.98f, 1.0f, 0.98f, 1.0f);
+        hud_draw_text(tx + 14.0f, 24.0f, 1.7f, rt->toast_text, 0.98f, 1.0f, 0.98f, 1.0f);
     }
 
     hud_end_gl();
@@ -357,6 +442,11 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         rt->toy_throw_timer -= dt_sec;
         if (rt->toy_throw_timer < 0.0f) rt->toy_throw_timer = 0.0f;
     }
+    if (rt->trophy_showcase_timer > 0.0f) {
+        rt->trophy_showcase_timer -= dt_sec;
+        if (rt->trophy_showcase_timer < 0.0f) rt->trophy_showcase_timer = 0.0f;
+    }
+    rt->contest_meter_phase = 0.5f + 0.5f * sinf(rt->anim_time * 3.6f);
     if (rt->pet_sparkle > 0.0f) {
         rt->pet_sparkle -= dt_sec * 1.5f;
         if (rt->pet_sparkle < 0.0f) rt->pet_sparkle = 0.0f;
@@ -401,12 +491,19 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         break;
 
     case SCENE_KENNEL_ADOPT:
-        if (pressed & PLATFORM_KEY_B) {
+        if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
+            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : 5;
+            rt->current_breed_idx = (rt->current_breed_idx + dir) % 6;
+            if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
+            rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[rt->current_breed_idx], &rt->dog_model);
+            scene_runtime_show_toast(rt, kStarterBreedNames[rt->current_breed_idx]);
+        } else if (pressed & PLATFORM_KEY_B) {
             scene_runtime_switch(rt, SCENE_MAIN_MENU);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
             if (rt->gs.selected_dog < 0) {
-                game_adopt_puppy(&rt->gs, 0, "Biscuit");
-                printf("[Kennel] Adopted Miniature Dachshund 'Biscuit'!\n");
+                game_adopt_puppy(&rt->gs, (uint8_t)rt->current_breed_idx, "Biscuit");
+                play_retail_sfx(rt, 3, 880.0f);
+                scene_runtime_show_toast(rt, "ADOPTED BISCUIT!");
             }
             scene_runtime_switch(rt, SCENE_HOME_ROOM);
         }
@@ -500,16 +597,24 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         if (pressed & PLATFORM_KEY_B) {
             scene_runtime_switch(rt, SCENE_HOME_ROOM);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
-            int dog = rt->gs.selected_dog;
-            if (dog >= 0) {
-                rt->gs.dogs[dog].stamina = 100;
-                GameWalkResult wr = game_go_walk(&rt->gs, dog, rt->walk_seed++);
-                printf("[Walk] Walk #%u complete! Found %u presents, +$%u, +%u TP (Total Cash=$%u)\n",
-                       rt->gs.walks_completed, wr.presents_found, wr.cash_earned,
-                       wr.trainer_points_earned, rt->gs.cash);
-                fflush(stdout);
+            rt->walk_steps_taken++;
+            play_retail_sfx(rt, 2, 600.0f);
+            if (rt->walk_steps_taken >= 3) {
+                int dog = rt->gs.selected_dog;
+                if (dog >= 0) {
+                    rt->gs.dogs[dog].stamina = 100;
+                    GameWalkResult wr = game_go_walk(&rt->gs, dog, rt->walk_seed++);
+                    char msg[96];
+                    snprintf(msg, sizeof(msg), "WALK DONE! +%u BOXES +$%u +%u TP",
+                             wr.presents_found, wr.cash_earned, wr.trainer_points_earned);
+                    scene_runtime_show_toast(rt, msg);
+                    printf("[Walk] %s\n", msg);
+                    fflush(stdout);
+                }
+                scene_runtime_switch(rt, SCENE_HOME_ROOM);
+            } else {
+                scene_runtime_show_toast(rt, "FOUND PRESENT BOX ON WALK!");
             }
-            scene_runtime_switch(rt, SCENE_HOME_ROOM);
         }
         break;
 
@@ -519,17 +624,35 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
             int dog = rt->gs.selected_dog;
             if (dog >= 0) {
+                /* Timing accuracy score: 100 at center (0.5), tapering toward edges */
+                float dist = fabsf(rt->contest_meter_phase - 0.5f);
+                int score = (int)(100.0f - dist * 160.0f);
+                if (score < 10) score = 10;
+
+                rt->toy_throw_timer = 2.5f;
                 GameContestType ct = (GameContestType)(rt->selected_contest % GAME_CONTEST_COUNT);
                 int cls = 0;
                 while (cls < GAME_CLASS_CHAMPIONSHIP && rt->gs.trophies[ct][cls] >= 2) cls++;
-                GameContestResult cr = game_enter_contest(&rt->gs, dog, ct, (GameContestClass)cls, 95);
-                const char *cnames[3] = {"Disc", "Agility", "Obedience"};
-                printf("[Contest] %s Class %d: Placement #%u! Prize +$%u, +%u TP\n",
-                       cnames[ct], cls + 1, cr.placement, cr.prize_cash, cr.trainer_points_earned);
+                GameContestResult cr = game_enter_contest(&rt->gs, dog, ct, (GameContestClass)cls, score);
+                const char *cnames[3] = {"DISC", "AGILITY", "OBEDIENCE"};
+                char msg[96];
+                if (cr.entered) {
+                    if (cr.placement == 1u) {
+                        rt->trophy_showcase_timer = 3.5f;
+                        play_retail_sfx(rt, 3, 920.0f);
+                    } else {
+                        play_retail_sfx(rt, 1, 520.0f);
+                    }
+                    snprintf(msg, sizeof(msg), "%s SCORE %d -> #%u! +$%u",
+                             cnames[ct], score, cr.placement, cr.prize_cash);
+                } else {
+                    snprintf(msg, sizeof(msg), "%s LOCKED - NEED PERMIT!", cnames[ct]);
+                }
+                scene_runtime_show_toast(rt, msg);
+                printf("[Contest] %s\n", msg);
                 fflush(stdout);
                 rt->selected_contest++;
             }
-            scene_runtime_switch(rt, SCENE_HOME_ROOM);
         }
         break;
     }

@@ -42,8 +42,16 @@ typedef struct SceneRuntime {
     NsbcaAnim hop_anim;
     bool toy_model_loaded;
     NsbmdModel toy_model;
+    bool disc_model_loaded;
+    NsbmdModel disc_model;
+    bool trophy_model_loaded;
+    NsbmdModel trophy_model;
     float toy_throw_timer;
+    float contest_meter_phase; /* 0..1 oscillating accuracy bar */
+    float trophy_showcase_timer;
+    int walk_steps_taken;
     int current_breed_idx;
+    int current_room_idx;
 
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];
@@ -51,12 +59,22 @@ typedef struct SceneRuntime {
 
     char toast_text[96];
     float toast_timer;
+
+    /* Optional Archipelago HUD summary (populated by AP builds) */
+    bool ap_hud_active;
+    bool ap_hud_solo;
+    int ap_disc_permits;
+    int ap_agility_permits;
+    int ap_obedience_permits;
+    uint32_t ap_checked_locations;
 } SceneRuntime;
 
 void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);
 void scene_runtime_shutdown(SceneRuntime *rt);
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene);
 void scene_runtime_show_toast(SceneRuntime *rt, const char *msg);
+void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
+                              int disc_p, int agility_p, int obedience_p, uint32_t checks);
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec);
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,

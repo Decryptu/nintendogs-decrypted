@@ -4,6 +4,7 @@ add_library(nintendogs_game STATIC
     pc_options.c
     rom_scene_loader.c
     scene_runtime.c
+    adge_decomp.c
 )
 
 target_include_directories(nintendogs_game PUBLIC
