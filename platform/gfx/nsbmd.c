@@ -1084,8 +1084,10 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glViewport(vp_x, vp_y, vp_w, vp_h);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_ALPHA_TEST);
-    glAlphaFunc(GL_GREATER, 0.5f);
+    glAlphaFunc(GL_GREATER, 0.08f);
     if (clear_depth) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(vp_x, vp_y, vp_w, vp_h);
@@ -1120,16 +1122,39 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glScalef(norm_scale, norm_scale, norm_scale);
     glTranslatef(-cx, -cy, -cz);
 
-    /* Simple warm directional lighting computed per vertex against normals */
+    /* Simple warm directional lighting computed per vertex against normals.
+     * Render opaque submeshes first (pass 0) and eye/decal submeshes second (pass 1)
+     * with polygon offset so coplanar puppy eyes always show crisply over fur. */
     const float lx = 0.45f, ly = 0.80f, lz = 0.39f;
+    bool is_dog_rig = (model->node_count >= 28u);
 
+    for (int pass = 0; pass < 2; ++pass) {
     for (uint32_t si = 0; si < model->submesh_count; ++si) {
         const NsbmdSubmesh *sm = &model->submeshes[si];
         if (sm->vertex_count < 3u) continue;
 
         NsbmdTexture *tex = NULL;
+        bool is_eye = false;
         if (sm->texture_index >= 0 && (uint32_t)sm->texture_index < model->texture_count) {
             tex = &model->textures[sm->texture_index];
+            if (strncmp(tex->name, "eye", 3) == 0) {
+                is_eye = true;
+                /* Prefer open shiny eye (eye.1) over blink frame (eye.0), with natural periodic blink */
+                bool blinking = (anim_time > 0.0f && fmodf(anim_time, 4.2f) > 4.05f);
+                if (!blinking && (uint32_t)(sm->texture_index + 1) < model->texture_count &&
+                    strncmp(model->textures[sm->texture_index + 1].name, "eye.1", 5) == 0) {
+                    tex = &model->textures[sm->texture_index + 1];
+                }
+            }
+        }
+        if ((pass == 0 && is_eye) || (pass == 1 && !is_eye)) continue;
+
+        if (is_eye) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-2.0f, -2.0f);
+        }
+
+        if (tex) {
             if (tex->rgba && tex->width > 0 && tex->height > 0) {
                 if (tex->gl_tex_id == 0u) {
                     GLuint id = 0;
@@ -1175,20 +1200,24 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
                 nsb_mat4_mul_dir(&skin[bi], nx, ny, nz, sn);
                 vx = sp[0]; vy = sp[1]; vz = sp[2];
                 nx = sn[0]; ny = sn[1]; nz = sn[2];
+            } else if (is_dog_rig && (v->bone_idx >= 13 && v->bone_idx <= 16)) {
+                /* Relax T-pose horizontal ears into a natural floppy resting droop */
+                float dz_ear = vz - cz;
+                float droop = fabsf(dz_ear) * 0.85f;
+                vy -= droop;
+                vz = cz + dz_ear * 0.58f;
             }
 
             if (anim_time > 0.0f) {
                 vy += breath_val * (v->bone_idx > 0 ? 1.0f : 0.3f);
-                if (v->bone_idx >= 22) {
-                    vx += wag_val;
-                } else if (!use_skin && v->bone_idx >= 12 && v->bone_idx <= 19) {
-                    vy += wag_val * 0.35f;
+                if (v->bone_idx >= 27) {
+                    vz += wag_val;
                 }
             }
 
             float ndotl = nx * lx + ny * ly + nz * lz;
             if (ndotl < 0.0f) ndotl = 0.0f;
-            float shade = 0.50f + 0.50f * ndotl;
+            float shade = is_eye ? 0.95f : (0.50f + 0.50f * ndotl);
             float base_r = tex ? 1.0f : v->r;
             float base_g = tex ? 1.0f : v->g;
             float base_b = tex ? 1.0f : v->b;
@@ -1203,6 +1232,11 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
             glVertex3f(vx, vy, vz);
         }
         glEnd();
+
+        if (is_eye) {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
+    }
     }
     glDisable(GL_TEXTURE_2D);
 
@@ -1211,5 +1245,6 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
     glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
 }

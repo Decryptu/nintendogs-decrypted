@@ -246,7 +246,7 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
     case SCENE_SHOP:
         rt->shop_preview_room = rt->current_room_idx;
         GX_SetVisiblePlane(GX_PLANEMASK_BG0);
-        rom_load_2d_narc_to_engine("/2D/shop_detail_normal.narc", 1, NULL);
+        rom_load_2d_narc_to_engine("/2D/reform_mainbg_american.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->shop_preview_room % 8], &rt->room_model);
         break;
