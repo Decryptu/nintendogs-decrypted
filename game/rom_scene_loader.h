@@ -6,6 +6,7 @@
 
 #include "nsbca.h"
 #include "nsbmd.h"
+#include "sseq_player.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,6 +34,9 @@ bool rom_load_nsbca_from_narc(const char *narc_path, uint32_t subfile_idx, Nsbca
 /* Extract and decode a real SWAV audio sample from /Audio/sound_data.sdat (caller frees *out_pcm). */
 bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
                         int16_t **out_pcm, uint32_t *out_sample_count, uint32_t *out_rate);
+
+/* Load a real SSEQ music sequence from /Audio/sound_data.sdat into an SseqPlayer. */
+bool rom_load_sdat_sseq(uint32_t seq_idx, SseqPlayer *out_player);
 
 /* Load the retail Nintendogs Title Screen 2D assets and verify /Audio/sound_data.sdat. */
 RomSceneSummary rom_load_title_scene(void);

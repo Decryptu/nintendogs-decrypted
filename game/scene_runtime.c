@@ -212,6 +212,20 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
         rt->room_model_loaded = rom_load_nsbmd_model("/Field/GP_Arena1.nsbmd", &rt->room_model);
         break;
+    case SCENE_SHOP:
+        rt->shop_preview_room = rt->current_room_idx;
+        rom_load_2d_narc_to_engine("/2D/shop_normal.narc", 0, NULL);
+        rom_load_2d_narc_to_engine("/2D/shop_detail_normal.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->shop_preview_room % 8], &rt->room_model);
+        break;
+    case SCENE_BATH_ROOM:
+        rt->bath_scrub_progress = 0.0f;
+        rom_load_2d_narc_to_engine("/2D/cns_shower.narc", 0, NULL);
+        rom_load_2d_narc_to_engine("/2D/cns_home.narc", 1, NULL);
+        if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model("/Field/Bath_room.nsbmd", &rt->room_model);
+        break;
     }
 
     print_controls_for_scene(rt);
@@ -233,6 +247,7 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
         rt->toy_model_loaded = rom_load_nsbmd_model("/Item/BallA.narc", &rt->toy_model);
         rt->disc_model_loaded = rom_load_nsbmd_model("/Item/FrisbeeA.narc", &rt->disc_model);
         rt->trophy_model_loaded = rom_load_nsbmd_model("/Item/TrophyGD.narc", &rt->trophy_model);
+        rt->sponge_model_loaded = rom_load_nsbmd_model("/Item/Sponge.narc", &rt->sponge_model);
         rt->hop_anim_loaded = rom_load_nsbca_from_narc("/Dog/Anm/Keep.narc", 4, &rt->hop_anim);
         int sfx_loaded = 0;
         for (uint32_t si = 0; si < 4u; ++si) {
@@ -260,6 +275,7 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     if (rt->toy_model_loaded) nsbmd_free(&rt->toy_model);
     if (rt->disc_model_loaded) nsbmd_free(&rt->disc_model);
     if (rt->trophy_model_loaded) nsbmd_free(&rt->trophy_model);
+    if (rt->sponge_model_loaded) nsbmd_free(&rt->sponge_model);
     if (rt->hop_anim_loaded) nsbca_free(&rt->hop_anim);
     for (int i = 0; i < 4; ++i) {
         free(rt->rom_sfx_pcm[i]);
@@ -270,13 +286,15 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     rt->toy_model_loaded = false;
     rt->disc_model_loaded = false;
     rt->trophy_model_loaded = false;
+    rt->sponge_model_loaded = false;
     rt->hop_anim_loaded = false;
 }
 
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
                                 int window_h, float aspect) {
     bool is_3d_scene = (rt->scene == SCENE_HOME_ROOM || rt->scene == SCENE_KENNEL_ADOPT ||
-                        rt->scene == SCENE_WALK_MAP || rt->scene == SCENE_CONTEST_ARENA);
+                        rt->scene == SCENE_WALK_MAP || rt->scene == SCENE_CONTEST_ARENA ||
+                        rt->scene == SCENE_SHOP || rt->scene == SCENE_BATH_ROOM);
     if (!rt || !layout || !is_3d_scene || !rt->dog_model_loaded) return;
     const DsScreenRect *r = &layout->bottom_rect;
     int gl_y = window_h - (r->y + r->h);
@@ -308,6 +326,11 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     if (rt->trophy_model_loaded && rt->trophy_showcase_timer > 0.0f) {
         nsbmd_draw_gl(&rt->trophy_model, r->x, gl_y, r->w, r->h,
                       aspect, rt->anim_time * 120.0f, 15.0f, 3.0f, 0.25f, true, false);
+    }
+    if (rt->scene == SCENE_BATH_ROOM && rt->sponge_model_loaded && rt->pet_sparkle > 0.05f) {
+        float sx = sinf(rt->anim_time * 12.0f) * 0.2f;
+        nsbmd_draw_gl(&rt->sponge_model, r->x, gl_y, r->w, r->h,
+                      aspect, rt->anim_time * 90.0f, 10.0f, 2.2f, 0.15f + sx, false, false);
     }
 }
 
@@ -344,10 +367,11 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
     hud_begin_gl(window_w, window_h);
 
     /* Top-left status panel */
-    static const char *kSceneNames[6] = {
-        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM", "WALK PARK", "CONTEST ARENA"
+    static const char *kSceneNames[8] = {
+        "TITLE SCREEN", "MAIN MENU", "KENNEL", "HOME ROOM",
+        "WALK PARK", "CONTEST ARENA", "INTERIOR SHOP", "BATH ROOM"
     };
-    const char *sname = kSceneNames[(int)rt->scene % 6];
+    const char *sname = kSceneNames[(int)rt->scene % 8];
 
     float panel_h = (rt->scene == SCENE_HOME_ROOM) ? 126.0f : 44.0f;
     hud_draw_rect(12.0f, 12.0f, 380.0f, panel_h, 0.06f, 0.08f, 0.11f, 0.78f);
@@ -387,6 +411,43 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
         /* Moving cursor */
         float cursor_x = mx + rt->contest_meter_phase * (mw - 8.0f);
         hud_draw_rect(cursor_x, my - 2.0f, 8.0f, 22.0f, 1.0f, 0.95f, 0.25f, 1.0f);
+    }
+
+    /* Interactive Main Menu Selection Panel */
+    if (rt->scene == SCENE_MAIN_MENU) {
+        static const char *kMenuItems[6] = {
+            "1. KENNEL - ADOPT PUPPY",
+            "2. HOME ROOM",
+            "3. WALK IN PARK",
+            "4. CONTEST ARENA",
+            "5. INTERIOR SHOP",
+            "6. BATH ROOM"
+        };
+        hud_draw_rect(36.0f, 76.0f, 340.0f, 214.0f, 0.06f, 0.08f, 0.12f, 0.88f);
+        for (int i = 0; i < 6; ++i) {
+            float by = 88.0f + (float)i * 32.0f;
+            if (i == rt->menu_cursor) {
+                hud_draw_rect(44.0f, by - 4.0f, 324.0f, 26.0f, 0.18f, 0.45f, 0.38f, 0.92f);
+            }
+            hud_draw_text(54.0f, by + 2.0f, 1.7f, kMenuItems[i], 0.96f, 0.98f, 1.0f, 1.0f);
+        }
+    }
+
+    /* Interactive Shop & Bath Room HUD */
+    if (rt->scene == SCENE_SHOP) {
+        char sline[96];
+        snprintf(sline, sizeof(sline), "PREVIEW: %s ($200) | CASH: $%u",
+                 kRoomNames[rt->shop_preview_room % 8], rt->gs.cash);
+        hud_draw_rect(12.0f, 62.0f, 440.0f, 36.0f, 0.06f, 0.08f, 0.12f, 0.86f);
+        hud_draw_text(22.0f, 72.0f, 1.6f, sline, 0.98f, 0.92f, 0.55f, 1.0f);
+    }
+    if (rt->scene == SCENE_BATH_ROOM) {
+        float bw = 320.0f;
+        float bx = ((float)window_w - bw) * 0.5f;
+        float by = (float)window_h - 80.0f;
+        hud_draw_rect(bx - 10.0f, by - 24.0f, bw + 20.0f, 44.0f, 0.06f, 0.08f, 0.11f, 0.84f);
+        hud_draw_text(bx, by - 18.0f, 1.5f, "HOLD CLICK TO SCRUB WITH SPONGE!", 0.95f, 0.96f, 0.98f, 1.0f);
+        hud_draw_bar(bx, by, bw, 14.0f, rt->bath_scrub_progress / 100.0f, 0.35f, 0.82f, 0.98f);
     }
 
     /* Interactive Walk Progress Bar */
@@ -474,19 +535,27 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         break;
 
     case SCENE_MAIN_MENU:
-        if (pressed & PLATFORM_KEY_B) {
+        if (pressed & PLATFORM_KEY_UP) {
+            rt->menu_cursor = (rt->menu_cursor + 5) % 6;
+        } else if (pressed & PLATFORM_KEY_DOWN) {
+            rt->menu_cursor = (rt->menu_cursor + 1) % 6;
+        } else if (pressed & PLATFORM_KEY_B) {
             scene_runtime_switch(rt, SCENE_TITLE);
-        } else if (pressed & PLATFORM_KEY_X) {
-            scene_runtime_switch(rt, SCENE_KENNEL_ADOPT);
-        } else if (pressed & PLATFORM_KEY_Y) {
-            if (rt->gs.selected_dog < 0) game_adopt_puppy(&rt->gs, 0, "Biscuit");
-            scene_runtime_switch(rt, SCENE_HOME_ROOM);
-        } else if (pressed & PLATFORM_KEY_R) {
-            if (rt->gs.selected_dog < 0) game_adopt_puppy(&rt->gs, 0, "Biscuit");
-            scene_runtime_switch(rt, SCENE_WALK_MAP);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
-            if (rt->gs.selected_dog < 0) scene_runtime_switch(rt, SCENE_KENNEL_ADOPT);
-            else                         scene_runtime_switch(rt, SCENE_HOME_ROOM);
+            int choice = rt->menu_cursor;
+            if (touch_click && in->touch_y >= 20 && in->touch_y <= 150) {
+                /* Map DS touch Y directly to the 6 menu rows */
+                int row = (in->touch_y - 20) / 22;
+                if (row >= 0 && row < 6) choice = row;
+            }
+            if (choice > 0 && rt->gs.selected_dog < 0) {
+                game_adopt_puppy(&rt->gs, 0, "Biscuit");
+            }
+            static const InteractiveScene kTargets[6] = {
+                SCENE_KENNEL_ADOPT, SCENE_HOME_ROOM, SCENE_WALK_MAP,
+                SCENE_CONTEST_ARENA, SCENE_SHOP, SCENE_BATH_ROOM
+            };
+            scene_runtime_switch(rt, kTargets[choice % 6]);
         }
         break;
 
@@ -652,6 +721,44 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 printf("[Contest] %s\n", msg);
                 fflush(stdout);
                 rt->selected_contest++;
+            }
+        }
+        break;
+
+    case SCENE_SHOP:
+        if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN | PLATFORM_KEY_LEFT | PLATFORM_KEY_RIGHT)) {
+            int dir = (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_RIGHT)) ? 1 : 7;
+            rt->shop_preview_room = (rt->shop_preview_room + dir) % 8;
+            if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+            rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[rt->shop_preview_room], &rt->room_model);
+            scene_runtime_show_toast(rt, kRoomNames[rt->shop_preview_room]);
+        } else if (pressed & PLATFORM_KEY_B) {
+            scene_runtime_switch(rt, SCENE_HOME_ROOM);
+        } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
+            if (game_buy_item(&rt->gs, (uint8_t)(40 + rt->shop_preview_room), 200u)) {
+                rt->current_room_idx = rt->shop_preview_room;
+                rt->gs.active_interior = (uint8_t)rt->current_room_idx;
+                play_retail_sfx(rt, 3, 880.0f);
+                scene_runtime_show_toast(rt, "INTERIOR PURCHASED & APPLIED!");
+                scene_runtime_switch(rt, SCENE_HOME_ROOM);
+            } else {
+                scene_runtime_show_toast(rt, "NEED $200 FOR RENOVATION!");
+            }
+        }
+        break;
+
+    case SCENE_BATH_ROOM:
+        if (pressed & PLATFORM_KEY_B) {
+            scene_runtime_switch(rt, SCENE_HOME_ROOM);
+        } else if (in->touch_down || (in->keys_held & PLATFORM_KEY_A)) {
+            rt->pet_sparkle = 1.0f;
+            rt->bath_scrub_progress += dt_sec * 45.0f;
+            if (rt->bath_scrub_progress >= 100.0f) {
+                rt->bath_scrub_progress = 100.0f;
+                if (rt->gs.selected_dog >= 0) game_wash_dog(&rt->gs, rt->gs.selected_dog);
+                play_retail_sfx(rt, 3, 960.0f);
+                scene_runtime_show_toast(rt, "SPARKLING CLEAN! +20 TP");
+                scene_runtime_switch(rt, SCENE_HOME_ROOM);
             }
         }
         break;

@@ -20,7 +20,9 @@ typedef enum InteractiveScene {
     SCENE_KENNEL_ADOPT,
     SCENE_HOME_ROOM,
     SCENE_WALK_MAP,
-    SCENE_CONTEST_ARENA
+    SCENE_CONTEST_ARENA,
+    SCENE_SHOP,
+    SCENE_BATH_ROOM
 } InteractiveScene;
 
 typedef struct SceneRuntime {
@@ -46,12 +48,17 @@ typedef struct SceneRuntime {
     NsbmdModel disc_model;
     bool trophy_model_loaded;
     NsbmdModel trophy_model;
+    bool sponge_model_loaded;
+    NsbmdModel sponge_model;
     float toy_throw_timer;
     float contest_meter_phase; /* 0..1 oscillating accuracy bar */
     float trophy_showcase_timer;
+    float bath_scrub_progress; /* 0..100 */
     int walk_steps_taken;
     int current_breed_idx;
     int current_room_idx;
+    int shop_preview_room;
+    int menu_cursor;
 
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];

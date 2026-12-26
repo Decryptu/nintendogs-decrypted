@@ -1,5 +1,6 @@
 add_library(nintendogs_audio STATIC
     ds_audio.c
+    sseq_player.c
 )
 
 target_include_directories(nintendogs_audio PUBLIC

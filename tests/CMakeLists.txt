@@ -26,6 +26,10 @@ add_executable(test_audio test_audio.c)
 target_link_libraries(test_audio PRIVATE nintendogs_nitro)
 add_test(NAME test_audio COMMAND test_audio)
 
+add_executable(test_sseq test_sseq.c)
+target_link_libraries(test_sseq PRIVATE nintendogs_audio)
+add_test(NAME test_sseq COMMAND test_sseq)
+
 add_executable(test_gameplay test_gameplay.c)
 target_link_libraries(test_gameplay PRIVATE nintendogs_game)
 add_test(NAME test_gameplay COMMAND test_gameplay)

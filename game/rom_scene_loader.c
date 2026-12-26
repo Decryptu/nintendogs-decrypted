@@ -243,6 +243,26 @@ bool rom_load_sdat_swav(uint32_t swar_idx, uint32_t sample_idx,
     return ok;
 }
 
+bool rom_load_sdat_sseq(uint32_t seq_idx, SseqPlayer *out_player) {
+    if (!out_player) return false;
+    size_t sdat_sz = 0;
+    uint8_t *sdat = read_nitrofs_file_alloc("/Audio/sound_data.sdat", &sdat_sz);
+    if (!sdat) return false;
+
+    bool ok = false;
+    DsSdatInfo info;
+    uint32_t fat_id = 0;
+    DsSdatFatEntry fe;
+    if (ds_parse_sdat(sdat, sdat_sz, &info) &&
+        ds_sdat_get_seq_fat_id(sdat, sdat_sz, &info, seq_idx, &fat_id) &&
+        ds_sdat_get_fat_entry(sdat, sdat_sz, &info, fat_id, &fe)) {
+        ok = sseq_player_load(out_player, sdat + fe.offset, fe.size);
+    }
+
+    free(sdat);
+    return ok;
+}
+
 RomSceneSummary rom_load_title_scene(void) {
     RomSceneSummary sum;
     memset(&sum, 0, sizeof(sum));

@@ -75,6 +75,31 @@ bool ds_sdat_get_swar_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *
     return true;
 }
 
+uint32_t ds_sdat_get_seq_count(const uint8_t *buf, size_t size, const DsSdatInfo *info) {
+    if (!buf || !info || info->info_offset + 16u > size) return 0u;
+    if (memcmp(buf + info->info_offset, "INFO", 4) != 0) return 0u;
+    uint32_t seq_rel = read_u32_le(buf + info->info_offset + 8u);
+    size_t tbl = (size_t)info->info_offset + seq_rel;
+    if (tbl + 4u > size) return 0u;
+    return read_u32_le(buf + tbl);
+}
+
+bool ds_sdat_get_seq_fat_id(const uint8_t *buf, size_t size, const DsSdatInfo *info,
+                            uint32_t seq_idx, uint32_t *out_fat_id) {
+    if (!buf || !info || !out_fat_id) return false;
+    uint32_t cnt = ds_sdat_get_seq_count(buf, size, info);
+    if (seq_idx >= cnt) return false;
+    uint32_t seq_rel = read_u32_le(buf + info->info_offset + 8u);
+    size_t entry_ptr_off = (size_t)info->info_offset + seq_rel + 4u + (size_t)seq_idx * 4u;
+    if (entry_ptr_off + 4u > size) return false;
+    uint32_t entry_rel = read_u32_le(buf + entry_ptr_off);
+    if (entry_rel == 0u) return false;
+    size_t entry_off = (size_t)info->info_offset + entry_rel;
+    if (entry_off + 2u > size) return false;
+    *out_fat_id = (uint32_t)((uint16_t)buf[entry_off] | ((uint16_t)buf[entry_off + 1] << 8));
+    return true;
+}
+
 uint32_t ds_swar_get_sample_count(const uint8_t *swar, size_t swar_size) {
     if (!swar || swar_size < 60u) return 0u;
     if (memcmp(swar, "SWAR", 4) != 0 || memcmp(swar + 16, "DATA", 4) != 0) return 0u;

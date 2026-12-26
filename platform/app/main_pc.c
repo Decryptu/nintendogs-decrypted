@@ -10,6 +10,7 @@
 #include "platform_app.h"
 #include "rom_scene_loader.h"
 #include "scene_runtime.h"
+#include "sseq_player.h"
 #ifdef NINTENDOGS_AP
 #include "ap_bridge.h"
 #endif
@@ -36,8 +37,11 @@ typedef struct HostLoopCtx {
     bool headless;
 } HostLoopCtx;
 
+static SseqPlayer g_bgm_player;
+
 static void host_audio_callback(int16_t *stereo_frames, size_t frame_count, void *userdata) {
     ds_audio_mix((DsAudioMixer *)userdata, stereo_frames, frame_count);
+    sseq_player_mix_additive(&g_bgm_player, stereo_frames, frame_count);
 }
 
 static void host_mic_callback(const int16_t *mono_samples, size_t sample_count, void *userdata) {
@@ -212,15 +216,18 @@ int main(int argc, char **argv) {
     }
 
     NITRO_HostBindPlatformApp(app);
+    sseq_player_init(&g_bgm_player, DS_AUDIO_SAMPLE_RATE);
     platform_app_audio_start(app, DS_AUDIO_SAMPLE_RATE, host_audio_callback, ds_audio_get_mixer());
     platform_app_mic_start(app, 8000u, host_mic_callback, ds_mic_get_state());
     if (rom) {
         FS_HostMountRom(rom);
         RomSceneSummary rs = rom_load_title_scene();
-        printf("Retail Assets: title_00=%s (%u colors), title_bg_00=%s (%u colors), sound_data.sdat=%s (%u FAT audio files)\n",
+        bool bgm_ok = rom_load_sdat_sseq(0, &g_bgm_player);
+        printf("Retail Assets: title_00=%s (%u colors), title_bg_00=%s (%u colors), sound_data.sdat=%s (%u FAT, BGM SEQ[0]=%s)\n",
                rs.title_main_loaded ? "OK" : "N/A", rs.title_main_colors,
                rs.title_sub_loaded ? "OK" : "N/A", rs.title_sub_colors,
-               rs.sdat_loaded ? "OK" : "N/A", rs.sdat_fat_entries);
+               rs.sdat_loaded ? "OK" : "N/A", rs.sdat_fat_entries,
+               bgm_ok ? "OK" : "N/A");
     }
     pc_options_apply(&pc_cfg, cfg.width, cfg.height);
 
@@ -273,6 +280,7 @@ int main(int argc, char **argv) {
     scene_runtime_shutdown(&ctx.runtime);
     platform_app_mic_stop(app);
     platform_app_audio_stop(app);
+    sseq_player_shutdown(&g_bgm_player);
     FS_HostMountRom(NULL);
     NITRO_HostBindPlatformApp(NULL);
     if (rom) nds_rom_close(rom);
