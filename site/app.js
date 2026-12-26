@@ -144,7 +144,7 @@
   const soundLabel = document.getElementById("soundLabel");
   function syncSoundUi() {
     soundBtn.setAttribute("aria-pressed", saved.sound ? "true" : "false");
-    soundLabel.textContent = saved.sound ? "Chime: On" : "Chime: Off";
+    soundLabel.textContent = saved.sound ? "Sound: On" : "Sound: Off";
   }
   soundBtn.addEventListener("click", () => {
     saved.sound = !saved.sound;
@@ -155,8 +155,8 @@
   syncSoundUi();
 
   // Tab navigation
-  const tabs = Array.from(document.querySelectorAll(".ds-tab[data-tab]"));
-  const panes = Array.from(document.querySelectorAll(".ds-pane"));
+  const tabs = Array.from(document.querySelectorAll(".nd-cube[data-tab]"));
+  const panes = Array.from(document.querySelectorAll(".nd-screen"));
 
   function activateTab(tabId, silent = false) {
     if (!document.getElementById(`pane-${tabId}`)) tabId = "setup";
@@ -197,7 +197,7 @@
   });
 
   // Setup mode switcher & checklist persistence
-  const modeBtns = Array.from(document.querySelectorAll(".mode-pill[data-mode]"));
+  const modeBtns = Array.from(document.querySelectorAll(".nd-seg[data-mode]"));
   function setMode(mode) {
     const m = MODE_META[mode] || MODE_META.solo;
     modeBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.mode === mode));
@@ -476,7 +476,7 @@ Nintendogs:
     }
   }
 
-  document.querySelectorAll(".item-tile[data-item]").forEach((btn) => {
+  document.querySelectorAll(".nd-item-btn[data-item]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const k = btn.dataset.item;
       const max = k === "flying_disc" ? 1 : (k === "trick_book" ? 2 : 4);
@@ -487,10 +487,10 @@ Nintendogs:
     });
   });
 
-  document.querySelectorAll(".filter-pill[data-filter]").forEach((btn) => {
+  document.querySelectorAll(".nd-seg[data-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeFilter = btn.dataset.filter;
-      document.querySelectorAll(".filter-pill").forEach((b) => b.classList.toggle("is-active", b === btn));
+      document.querySelectorAll(".nd-seg[data-filter]").forEach((b) => b.classList.toggle("is-active", b === btn));
       playTap(600);
       renderTracker();
     });

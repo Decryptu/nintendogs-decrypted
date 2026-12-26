@@ -4,409 +4,382 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>nintendogs decrypted — Native PC Port &amp; Archipelago Hub</title>
-  <meta name="description" content="Standalone native PC port of Nintendogs (Nintendo DS) with 16:9 widescreen, 60 FPS, No-Mic voice fallback, and built-in Archipelago multiworld randomizer." />
-  <meta name="theme-color" content="#f5e8c4" />
-  <meta property="og:title" content="nintendogs decrypted — Native PC Port &amp; Archipelago Hub" />
-  <meta property="og:description" content="Native PC port of Nintendogs (NDS) with 16:9 widescreen, 60 FPS, PC mic + No-Mic tricks, and Archipelago multiworld." />
+  <meta name="description" content="Native PC port of Nintendogs (Nintendo DS, 2005) with 16:9 widescreen, 60 FPS, No-Mic voice fallback, and Archipelago multiworld randomizer." />
+  <meta name="theme-color" content="#b4e09e" />
+  <meta property="og:title" content="nintendogs decrypted" />
+  <meta property="og:description" content="Native PC port of Nintendogs (NDS) with 16:9 widescreen, 60 FPS, and Archipelago multiworld built in." />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;500;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Inline reusable DS-inspired vector icons -->
-  <svg class="svg-defs" aria-hidden="true" focusable="false">
-    <defs>
-      <symbol id="ic-paw" viewBox="0 0 24 24">
-        <ellipse cx="7" cy="8.5" rx="2.3" ry="3.1" fill="currentColor" transform="rotate(-14 7 8.5)"/>
-        <ellipse cx="12" cy="6.2" rx="2.3" ry="3.2" fill="currentColor"/>
-        <ellipse cx="17" cy="8.5" rx="2.3" ry="3.1" fill="currentColor" transform="rotate(14 17 8.5)"/>
-        <path d="M12 11.2c-3.3 0-6.2 2.4-6.2 5.2 0 1.8 1.5 3.1 3.3 3.1 1.1 0 2-.5 2.9-.5s1.8.5 2.9.5c1.8 0 3.3-1.3 3.3-3.1 0-2.8-2.9-5.2-6.2-5.2z" fill="currentColor"/>
-      </symbol>
-      <symbol id="ic-home" viewBox="0 0 24 24">
-        <path d="M3 11.2L12 4l9 7.2v8.8a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H4.5A1.5 1.5 0 0 1 3 20v-8.8z" fill="currentColor"/>
-      </symbol>
-      <symbol id="ic-yaml" viewBox="0 0 24 24">
-        <path d="M6 3h8l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V4.5A1.5 1.5 0 0 1 6 3zm7.5 1.8V9h4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M8.5 13h7M8.5 16.5h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ic-trophy" viewBox="0 0 24 24">
-        <path d="M7 4h10v5a5 5 0 0 1-10 0V4z" fill="currentColor"/>
-        <path d="M7 6H4.5a1.5 1.5 0 0 0 0 3H7M17 6h2.5a1.5 1.5 0 0 1 0 3H17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-        <path d="M12 14v4M8.5 19.5h7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ic-book" viewBox="0 0 24 24">
-        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16.5H6.5A2.5 2.5 0 0 0 4 22V5.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-        <path d="M8 7.5h8M8 11.5h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ic-dl" viewBox="0 0 24 24">
-        <path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      </symbol>
-      <symbol id="ic-sound" viewBox="0 0 24 24">
-        <path d="M4 9.5h4.2L13 5.5v13l-4.8-4H4z" fill="currentColor"/>
-        <path d="M16.5 9.2a4 4 0 0 1 0 5.6M19 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ic-gh" viewBox="0 0 24 24">
-        <path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.56 9.56 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/>
-      </symbol>
-    </defs>
-  </svg>
-
-  <div class="ds-shell">
-    <!-- TOP DS SCREEN: Trainer Info Bar & Hero Banner -->
-    <header class="ds-screen ds-top" aria-label="Trainer info and status">
-      <div class="ds-status-strip">
-        <div class="status-left">
-          <span class="ds-pill clock-pill" id="dsClock">--:--</span>
-          <span class="ds-pill edition-pill" id="activeEditionBadge">ADGE · Dachshund &amp; Friends</span>
-        </div>
-        <div class="status-right">
-          <span class="ds-pill tp-pill">Checks: <strong id="topCheckedCount">0</strong>/52</span>
-          <button type="button" class="ds-mini-btn" id="soundToggle" aria-pressed="false" title="Toggle DS tap chime (M)">
-            <svg class="ic"><use href="#ic-sound"/></svg>
-            <span id="soundLabel">Chime: Off</span>
-          </button>
-        </div>
+  <!-- Top Main Menu Bar (modeled after Nintendogs' clean white Main menu screen) -->
+  <header class="nd-topbar">
+    <div class="nd-topbar-inner">
+      <a class="nd-brand" href="#setup" data-jump="setup">
+        <img class="nd-pug" src="icon.svg" alt="Nintendogs Pug icon" width="32" height="32" />
+        <span class="nd-brand-title">nintendogs <em>decrypted</em></span>
+        <span class="nd-ver" id="latestVersionTag">v0.2.0</span>
+      </a>
+      <div class="nd-status">
+        <span class="nd-stat" id="activeEditionBadge">ADGE · Dachshund &amp; Friends</span>
+        <span class="nd-stat">Checks: <strong id="topCheckedCount">0</strong>/52</span>
+        <span class="nd-stat nd-clock" id="dsClock">--:--</span>
+        <button type="button" class="nd-flat-btn" id="soundToggle" aria-pressed="false" title="Toggle DS UI chime (M)">
+          <span id="soundLabel">Sound: Off</span>
+        </button>
+        <a class="nd-flat-btn" href="https://github.com/Decryptu/nintendogs-decrypted" target="_blank" rel="noopener">GitHub</a>
       </div>
-
-      <div class="top-hero">
-        <div class="brand-lockup">
-          <img class="brand-icon" src="icon.svg" alt="Nintendogs Decrypted bone icon" width="76" height="76" />
-          <div class="brand-text">
-            <div class="title-line">
-              <h1>nintendogs</h1>
-              <span class="decrypted-tag">decrypted</span>
-              <span class="version-tag" id="latestVersionTag">v0.2.0</span>
-            </div>
-            <p class="subtitle">
-              Standalone native PC port of <strong>Nintendogs (Nintendo DS, 2005)</strong> — 16:9 widescreen, 60 FPS, live mic &amp; No-Mic tricks, and <strong>Archipelago</strong> multiworld built in. Bring your own ROM.
-            </p>
-          </div>
-        </div>
-        <div class="hero-actions">
-          <a class="ds-btn ds-btn-gold" href="#download" data-jump="download">
-            <svg class="ic"><use href="#ic-dl"/></svg>
-            <span>Download</span>
-          </a>
-          <a class="ds-btn ds-btn-cream" href="https://github.com/Decryptu/nintendogs-decrypted" target="_blank" rel="noopener">
-            <svg class="ic"><use href="#ic-gh"/></svg>
-            <span>GitHub</span>
-          </a>
-        </div>
-      </div>
-    </header>
-
-    <!-- DS HINGE -->
-    <div class="ds-hinge" aria-hidden="true">
-      <span class="hinge-led"></span>
-      <span class="hinge-mic">MIC</span>
-      <span class="hinge-line"></span>
     </div>
+  </header>
 
-    <!-- BOTTOM DS TOUCH SCREEN: Nintendogs Menu Bar + Active Screen -->
-    <main class="ds-screen ds-bottom" id="mainScreen">
-      <nav class="ds-menu-bar" role="tablist" aria-label="Nintendogs Hub Menu">
-        <button type="button" class="ds-tab tab-orange is-active" role="tab" aria-selected="true" data-tab="setup">
-          <svg class="ic"><use href="#ic-home"/></svg>
-          <span>Start &amp; Setup</span>
+  <!-- Title Splash (modeled after title_bg_00.narc: mint green + soft brush splash + forest-teal nintendögs) -->
+  <section class="nd-title-splash" aria-label="Nintendogs Decrypted">
+    <div class="nd-splash-inner">
+      <div class="nd-splash-copy">
+        <h1 class="nd-wordmark">
+          <span>nintend</span><span class="nd-paw-o">o<i class="paw-dots" aria-hidden="true"></i></span><span>gs</span>
+          <small class="nd-submark">decrypted</small>
+        </h1>
+        <p class="nd-lede">
+          Standalone native PC port of <strong>Nintendogs (Nintendo DS, 2005)</strong> — native 16:9 widescreen, 60 FPS, 30-bone skeletal animation, PC mic &amp; No-Mic tricks, and <strong>Archipelago</strong> multiworld built in. Bring your own ROM.
+        </p>
+      </div>
+
+      <!-- 5 Isometric Cubes (direct recreation of Nintendogs' main_menu.narc cube strip) -->
+      <nav class="nd-cubes" role="tablist" aria-label="Main menu">
+        <button type="button" class="nd-cube cube-blue is-active" role="tab" aria-selected="true" data-tab="setup">
+          <span class="cube-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><ellipse cx="7.5" cy="9" rx="2.1" ry="2.8" fill="#fff" transform="rotate(-14 7.5 9)"/><ellipse cx="12" cy="7" rx="2.1" ry="2.9" fill="#fff"/><ellipse cx="16.5" cy="9" rx="2.1" ry="2.8" fill="#fff" transform="rotate(14 16.5 9)"/><path d="M12 11.5c-3 0-5.6 2.1-5.6 4.6 0 1.6 1.3 2.7 3 2.7 1 0 1.8-.4 2.6-.4s1.6.4 2.6.4c1.7 0 3-1.1 3-2.7 0-2.5-2.6-4.6-5.6-4.6z" fill="#fff"/></svg>
+          </span>
+          <span class="cube-label">Setup</span>
         </button>
-        <button type="button" class="ds-tab tab-pink" role="tab" aria-selected="false" data-tab="yaml">
-          <svg class="ic"><use href="#ic-yaml"/></svg>
-          <span>YAML Builder</span>
+
+        <button type="button" class="nd-cube cube-gold" role="tab" aria-selected="false" data-tab="yaml">
+          <span class="cube-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7.5 13.5a2.6 2.6 0 1 1 1.6-4.6l5.8 0a2.6 2.6 0 1 1 1.6 4.6 2.6 2.6 0 1 1-1.6 4.6l-5.8 0a2.6 2.6 0 1 1-1.6-4.6z" transform="rotate(-25 12 12)" fill="#fff"/></svg>
+          </span>
+          <span class="cube-label">YAML</span>
         </button>
-        <button type="button" class="ds-tab tab-green" role="tab" aria-selected="false" data-tab="tracker">
-          <svg class="ic"><use href="#ic-trophy"/></svg>
-          <span>Tracker</span>
+
+        <button type="button" class="nd-cube cube-green" role="tab" aria-selected="false" data-tab="tracker">
+          <span class="cube-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 5h10v4.8a5 5 0 0 1-10 0V5zm5 9.8V19m-3.5 0h7" fill="#fff" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="cube-label">Tracker</span>
         </button>
-        <button type="button" class="ds-tab tab-blue" role="tab" aria-selected="false" data-tab="features">
-          <svg class="ic"><use href="#ic-book"/></svg>
-          <span>Controls &amp; Info</span>
+
+        <button type="button" class="nd-cube cube-gray" role="tab" aria-selected="false" data-tab="features">
+          <span class="cube-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" fill="#fff"/><path d="M8 8h8M8 11.5h8M8 15h5" stroke="#5a6066" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+          <span class="cube-label">Info</span>
         </button>
-        <button type="button" class="ds-tab tab-gold" role="tab" aria-selected="false" data-tab="download">
-          <svg class="ic"><use href="#ic-dl"/></svg>
-          <span>Download</span>
+
+        <button type="button" class="nd-cube cube-red" role="tab" aria-selected="false" data-tab="download">
+          <span class="cube-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 5v9m0 0l-4-4m4 4l4-4M6 18.5h12" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="cube-label">Download</span>
         </button>
       </nav>
+    </div>
+  </section>
 
-      <!-- TAB 1: START & SETUP -->
-      <section class="ds-pane" id="pane-setup" role="tabpanel">
-        <div class="pane-head pane-head-orange">
-          <h2>Kennel Setup Checklist</h2>
-          <p>Pick how you want to play — your checklist progress is saved locally in your browser.</p>
+  <!-- Main Workspace (modeled after Nintendogs' Kennel / Supplies / Information / Shopping screens) -->
+  <main class="nd-main" id="mainScreen">
+
+    <!-- PANE 1: KENNEL / SETUP (kennel_portal.png olive-sepia header + crisp scanline panels) -->
+    <section class="nd-screen" id="pane-setup" role="tabpanel">
+      <div class="nd-header nd-header-kennel">
+        <span class="nd-header-sub">Step-by-step setup · Progress saved locally</span>
+        <h2>Kennel</h2>
+      </div>
+      <div class="nd-body">
+        <div class="nd-seg-bar" role="group" aria-label="Play mode">
+          <button type="button" class="nd-seg is-active" data-mode="solo">Play Solo (Offline)</button>
+          <button type="button" class="nd-seg" data-mode="multi">Archipelago Multiworld</button>
+          <button type="button" class="nd-seg" data-mode="vanilla">Vanilla Native Port</button>
         </div>
 
-        <div class="mode-pills" role="group" aria-label="Play mode">
-          <button type="button" class="mode-pill is-active" data-mode="solo">Play Solo (Offline Randomizer)</button>
-          <button type="button" class="mode-pill" data-mode="multi">Join Archipelago Room</button>
-          <button type="button" class="mode-pill" data-mode="vanilla">Vanilla Native Port</button>
-        </div>
-
-        <div class="two-col">
-          <div class="ds-card">
-            <h3>1. Step-by-Step Checklist</h3>
-            <ul class="ds-checklist" id="setupChecklist">
-              <li><label><input type="checkbox" data-check="rom" /> <span>Dump your legally owned Nintendogs DS cartridge (<code>.nds</code>).</span></label></li>
-              <li><label><input type="checkbox" data-check="place" /> <span>Place it at <code>assets/nintendogs-dachshund-usa.nds</code> (or pass <code>--rom &lt;path&gt;</code>).</span></label></li>
-              <li><label><input type="checkbox" data-check="dl" /> <span>Download the <strong id="modeBuildName">Archipelago</strong> build for your OS from the Download tab.</span></label></li>
-              <li><label><input type="checkbox" data-check="run" /> <span>Launch <code>nintendogs_native</code> and press <kbd>F1</kbd> / <kbd>Tab</kbd> anytime for PC Options &amp; AP Panel.</span></label></li>
-              <li><label><input type="checkbox" data-check="mic" /> <span>Optional: Connect a PC microphone or use the built-in <strong>No-Mic Voice Trick Picker</strong> (<kbd>S</kbd>).</span></label></li>
-            </ul>
-            <div class="ds-tip" id="modeTip">
-              <strong>Play Solo Tip:</strong> Generates a sphere-verified, guaranteed-beatable 52-location seed offline — no Archipelago server needed.
+        <div class="nd-grid-2">
+          <div class="nd-panel">
+            <div class="nd-panel-bar">Setup Checklist</div>
+            <div class="nd-panel-body">
+              <ul class="nd-checklist" id="setupChecklist">
+                <li><label><input type="checkbox" data-check="rom" /> <span>Dump your legally owned Nintendogs Nintendo DS cartridge (<code>.nds</code>).</span></label></li>
+                <li><label><input type="checkbox" data-check="place" /> <span>Place the ROM at <code>assets/nintendogs-dachshund-usa.nds</code> (or pass <code>--rom &lt;path&gt;</code>).</span></label></li>
+                <li><label><input type="checkbox" data-check="dl" /> <span>Download the <strong id="modeBuildName">Archipelago</strong> build from the Shopping / Download screen.</span></label></li>
+                <li><label><input type="checkbox" data-check="run" /> <span>Launch <code>nintendogs_native</code>. Press <kbd>F1</kbd> or <kbd>Tab</kbd> in-game for Options &amp; AP Panel.</span></label></li>
+                <li><label><input type="checkbox" data-check="mic" /> <span>Optional: Connect a PC mic or press <kbd>S</kbd> for the No-Mic Voice Trick Picker.</span></label></li>
+              </ul>
+              <p class="nd-note" id="modeTip"><strong>Play Solo:</strong> Generates a sphere-verified, guaranteed-beatable 52-location seed offline — no server required.</p>
             </div>
           </div>
 
-          <div class="ds-card">
-            <h3>2. Launch Command</h3>
-            <p class="muted-note" id="modeDesc">Run the Archipelago build with any seed number for an instant offline randomized run:</p>
-            <div class="cmd-box">
-              <pre><code id="modeCmd">./nintendogs_native --ap-solo 12345</code></pre>
-              <button type="button" class="ds-mini-btn copy-btn" data-copy-target="modeCmd">Copy</button>
-            </div>
-
-            <h3>Supported DS Editions</h3>
-            <div class="edition-grid">
-              <div class="ed-chip"><b>ADGE</b><span>Dachshund &amp; Friends</span></div>
-              <div class="ed-chip"><b>AD3E</b><span>Chihuahua &amp; Friends</span></div>
-              <div class="ed-chip"><b>AD2E</b><span>Lab &amp; Friends</span></div>
-              <div class="ed-chip"><b>ADGJ</b><span>Shiba &amp; Friends</span></div>
-              <div class="ed-chip"><b>AD5E</b><span>Dalmatian &amp; Friends</span></div>
-              <div class="ed-chip"><b>AD6E</b><span>Best Friends</span></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: ARCHIPELAGO YAML BUILDER -->
-      <section class="ds-pane" id="pane-yaml" role="tabpanel" hidden>
-        <div class="pane-head pane-head-pink">
-          <h2>Archipelago YAML Builder</h2>
-          <p>Configure your <code>Nintendogs.yaml</code> player file for multiworld generation with <code>nintendogs.apworld</code>.</p>
-        </div>
-
-        <div class="two-col yaml-layout">
-          <div class="ds-card form-card">
-            <div class="field">
-              <label for="slotName">Trainer / Slot Name</label>
-              <input id="slotName" type="text" value="Trainer1" maxlength="32" placeholder="Trainer1" />
-            </div>
-
-            <div class="field">
-              <label for="edition">Nintendogs Edition</label>
-              <select id="edition">
-                <option value="dachshund">Dachshund &amp; Friends (ADGE)</option>
-                <option value="chihuahua">Chihuahua &amp; Friends (AD3E)</option>
-                <option value="labrador">Lab &amp; Friends (AD2E)</option>
-                <option value="shiba">Shiba &amp; Friends (ADGJ)</option>
-                <option value="dalmatian">Dalmatian &amp; Friends (AD5E)</option>
-                <option value="best_friends">Best Friends (AD6E)</option>
-              </select>
-              <small class="field-help" id="editionRoster">Starters: Miniature Dachshund, Golden Retriever, Beagle, Pug, Siberian Husky, Shih Tzu</small>
-            </div>
-
-            <div class="field">
-              <label for="goal">Completion Goal</label>
-              <select id="goal">
-                <option value="championship_sweep">Championship Sweep (All 3 Championship Golds)</option>
-                <option value="trainer_points">Master Trainer (Reach Trainer Points Goal)</option>
-                <option value="trophy_hunt">Trophy Collector (Win N Gold Trophies)</option>
-              </select>
-            </div>
-
-            <div class="field-row">
-              <div class="field" id="fieldTrophies">
-                <label for="requiredTrophies">Required Trophies: <strong id="valTrophies">10</strong> / 15</label>
-                <input id="requiredTrophies" type="range" min="3" max="15" value="10" />
+          <div class="nd-panel">
+            <div class="nd-panel-bar">Launch Command &amp; Editions</div>
+            <div class="nd-panel-body">
+              <p class="nd-muted" id="modeDesc">Run the Archipelago build with any seed number for an instant offline randomized run:</p>
+              <div class="nd-cmd">
+                <pre><code id="modeCmd">./nintendogs_native --ap-solo 12345</code></pre>
+                <button type="button" class="nd-flat-btn copy-btn" data-copy-target="modeCmd">Copy</button>
               </div>
 
-              <div class="field" id="fieldTpGoal">
-                <label for="trainerPointsGoal">Trainer Points Goal: <strong id="valTpGoal">14000</strong></label>
-                <input id="trainerPointsGoal" type="range" min="2000" max="20000" step="1000" value="14000" />
+              <div class="nd-subhead">Supported DS Editions (Auto-Detected)</div>
+              <div class="nd-ed-grid">
+                <div class="nd-ed"><code>ADGE</code><span>Dachshund &amp; Friends</span></div>
+                <div class="nd-ed"><code>AD3E</code><span>Chihuahua &amp; Friends</span></div>
+                <div class="nd-ed"><code>AD2E</code><span>Lab &amp; Friends</span></div>
+                <div class="nd-ed"><code>ADGJ</code><span>Shiba &amp; Friends</span></div>
+                <div class="nd-ed"><code>AD5E</code><span>Dalmatian &amp; Friends</span></div>
+                <div class="nd-ed"><code>AD6E</code><span>Best Friends</span></div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
-            <div class="field">
-              <label for="trapChance">Trap Chance (Mud Puddle / Flea): <strong id="valTrap">10%</strong></label>
-              <input id="trapChance" type="range" min="0" max="50" value="10" />
+    <!-- PANE 2: SUPPLIES / YAML BUILDER (cns_item_group.png warm gold header) -->
+    <section class="nd-screen" id="pane-yaml" role="tabpanel" hidden>
+      <div class="nd-header nd-header-supplies">
+        <span class="nd-header-sub">Archipelago multiworld player file generator</span>
+        <h2>Supplies · YAML</h2>
+      </div>
+      <div class="nd-body">
+        <div class="nd-grid-2">
+          <div class="nd-panel">
+            <div class="nd-panel-bar">Player Options</div>
+            <div class="nd-panel-body nd-form">
+              <div class="nd-field">
+                <label for="slotName">Trainer / Slot Name</label>
+                <input id="slotName" type="text" value="Trainer1" maxlength="32" />
+              </div>
+
+              <div class="nd-field">
+                <label for="edition">Nintendogs Edition</label>
+                <select id="edition">
+                  <option value="dachshund">Dachshund &amp; Friends (ADGE)</option>
+                  <option value="chihuahua">Chihuahua &amp; Friends (AD3E)</option>
+                  <option value="labrador">Lab &amp; Friends (AD2E)</option>
+                  <option value="shiba">Shiba &amp; Friends (ADGJ)</option>
+                  <option value="dalmatian">Dalmatian &amp; Friends (AD5E)</option>
+                  <option value="best_friends">Best Friends (AD6E)</option>
+                </select>
+                <small class="nd-help" id="editionRoster">Starters: Miniature Dachshund, Golden Retriever, Beagle, Pug, Siberian Husky, Shih Tzu</small>
+              </div>
+
+              <div class="nd-field">
+                <label for="goal">Completion Goal</label>
+                <select id="goal">
+                  <option value="championship_sweep">Championship Sweep (All 3 Championship Golds)</option>
+                  <option value="trainer_points">Master Trainer (Reach Trainer Points Goal)</option>
+                  <option value="trophy_hunt">Trophy Collector (Win N Gold Trophies)</option>
+                </select>
+              </div>
+
+              <div class="nd-field-row">
+                <div class="nd-field" id="fieldTrophies">
+                  <label for="requiredTrophies">Required Trophies: <strong id="valTrophies">10</strong> / 15</label>
+                  <input id="requiredTrophies" type="range" min="3" max="15" value="10" />
+                </div>
+                <div class="nd-field" id="fieldTpGoal">
+                  <label for="trainerPointsGoal">Trainer Points Goal: <strong id="valTpGoal">14000</strong></label>
+                  <input id="trainerPointsGoal" type="range" min="2000" max="20000" step="1000" value="14000" />
+                </div>
+              </div>
+
+              <div class="nd-field">
+                <label for="trapChance">Trap Chance (Mud Puddle / Flea): <strong id="valTrap">10%</strong></label>
+                <input id="trapChance" type="range" min="0" max="50" value="10" />
+              </div>
+
+              <div class="nd-checks-row">
+                <label class="nd-chk"><input id="walkBoxes" type="checkbox" checked /> Include Walk Presents (15)</label>
+                <label class="nd-chk"><input id="trickMastery" type="checkbox" checked /> Include Trick Mastery (10)</label>
+              </div>
+
+              <div class="nd-pool-bar" id="yamlPoolSummary">Active locations: 52 checks</div>
             </div>
-
-            <div class="toggle-group">
-              <label class="ds-toggle"><input id="walkBoxes" type="checkbox" checked /> <span>Include Walk Presents (15 checks)</span></label>
-              <label class="ds-toggle"><input id="trickMastery" type="checkbox" checked /> <span>Include Trick Mastery (10 checks)</span></label>
-            </div>
-
-            <div class="pool-summary" id="yamlPoolSummary">Active locations: 52 checks</div>
           </div>
 
-          <div class="ds-card preview-card">
-            <div class="card-head-row">
-              <h3>Nintendogs.yaml Preview</h3>
-              <div class="btn-row">
-                <button type="button" class="ds-mini-btn" id="copyYaml">Copy YAML</button>
-                <button type="button" class="ds-btn ds-btn-pink ds-btn-sm" id="downloadYaml">
-                  <svg class="ic"><use href="#ic-dl"/></svg>
-                  <span>Download</span>
-                </button>
+          <div class="nd-panel">
+            <div class="nd-panel-bar nd-panel-bar-actions">
+              <span>Nintendogs.yaml</span>
+              <div class="nd-btn-group">
+                <button type="button" class="nd-flat-btn" id="copyYaml">Copy</button>
+                <button type="button" class="nd-primary-btn" id="downloadYaml">Download YAML</button>
               </div>
             </div>
-            <pre class="yaml-code" id="yamlPreview"></pre>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: LIVE LOCATION & ITEM TRACKER -->
-      <section class="ds-pane" id="pane-tracker" role="tabpanel" hidden>
-        <div class="pane-head pane-head-green">
-          <h2>Walk Map &amp; Contest Tracker</h2>
-          <p>Tap items as you receive them and tap locations to mark them checked. Uses exact <code>nintendogs.apworld</code> logic.</p>
-        </div>
-
-        <div class="goal-banner" id="goalBanner">
-          <div class="goal-banner-left">
-            <svg class="ic"><use href="#ic-trophy"/></svg>
-            <span id="goalBannerText">Goal: Championship Sweep — Collect Disc, Agility &amp; Obedience Permits + Flying Disc</span>
-          </div>
-          <div class="goal-progress-wrap">
-            <div class="goal-progress-bar"><div class="goal-progress-fill" id="goalProgressFill"></div></div>
-            <span class="goal-counts" id="trackerStats">0 checked · 19 reachable</span>
-          </div>
-        </div>
-
-        <div class="ds-card item-dock">
-          <div class="item-buttons">
-            <button type="button" class="item-tile tile-blue" data-item="disc">
-              <span class="item-name">Disc Permits</span>
-              <strong class="item-val"><span id="cnt-disc">0</span> / 4</strong>
-            </button>
-            <button type="button" class="item-tile tile-green" data-item="agility">
-              <span class="item-name">Agility Permits</span>
-              <strong class="item-val"><span id="cnt-agility">0</span> / 4</strong>
-            </button>
-            <button type="button" class="item-tile tile-pink" data-item="obedience">
-              <span class="item-name">Obedience Permits</span>
-              <strong class="item-val"><span id="cnt-obedience">0</span> / 4</strong>
-            </button>
-            <button type="button" class="item-tile tile-orange" data-item="flying_disc">
-              <span class="item-name">Flying Disc</span>
-              <strong class="item-val" id="cnt-flying_disc">No</strong>
-            </button>
-            <button type="button" class="item-tile tile-purple" data-item="trick_book">
-              <span class="item-name">Trick Books</span>
-              <strong class="item-val"><span id="cnt-trick_book">0</span> / 2</strong>
-            </button>
-          </div>
-          <div class="tracker-toolbar">
-            <div class="filter-pills" role="group" aria-label="Filter locations">
-              <button type="button" class="filter-pill is-active" data-filter="all">All (52)</button>
-              <button type="button" class="filter-pill" data-filter="reachable">Reachable</button>
-              <button type="button" class="filter-pill" data-filter="checked">Checked</button>
-              <button type="button" class="filter-pill" data-filter="locked">Locked</button>
+            <div class="nd-panel-body">
+              <pre class="nd-yaml-pre" id="yamlPreview"></pre>
             </div>
-            <button type="button" class="ds-mini-btn danger-btn" id="resetTracker">Reset Tracker</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANE 3: WALK MAP / TRACKER (fresh green header + live logic) -->
+    <section class="nd-screen" id="pane-tracker" role="tabpanel" hidden>
+      <div class="nd-header nd-header-walk">
+        <span class="nd-header-sub">Exact nintendogs.apworld reachability logic · Click items &amp; checks</span>
+        <h2>Walk Map · Tracker</h2>
+      </div>
+      <div class="nd-body">
+        <div class="nd-goal-strip" id="goalBanner">
+          <span id="goalBannerText">Goal: Championship Sweep</span>
+          <div class="nd-goal-right">
+            <div class="nd-bar"><div class="nd-bar-fill" id="goalProgressFill"></div></div>
+            <span id="trackerStats">0 checked · 19 open</span>
           </div>
         </div>
 
-        <div class="tracker-groups" id="locationGroups"></div>
-      </section>
-
-      <!-- TAB 4: CONTROLS & FEATURES -->
-      <section class="ds-pane" id="pane-features" role="tabpanel" hidden>
-        <div class="pane-head pane-head-blue">
-          <h2>Controls &amp; Native Port Features</h2>
-          <p>Clean-room C11/C++20 port with Nitro SDK shims, 30-bone NSBCA skinning, SDAT audio, and PC quality-of-life upgrades.</p>
-        </div>
-
-        <div class="two-col">
-          <div class="ds-card">
-            <h3>Keyboard &amp; Mouse Controls</h3>
-            <table class="ds-table">
-              <tbody>
-                <tr><td><kbd>Mouse</kbd></td><td>Pet puppy, scrub in Bath Room, tap retail menus, time Contest meter</td></tr>
-                <tr><td><kbd>Enter</kbd> / <kbd>Z</kbd></td><td>Confirm / Feed &amp; Water / Compete</td></tr>
-                <tr><td><kbd>X</kbd></td><td>Back / Brush &amp; Wash</td></tr>
-                <tr><td><kbd>A</kbd></td><td>Throw 3D Tennis Ball / Disc</td></tr>
-                <tr><td><kbd>S</kbd></td><td>Trigger No-Mic Voice Trick</td></tr>
-                <tr><td><kbd>Arrows</kbd></td><td>Orbit 3D camera (Left/Right) · Switch breeds or menu items (Up/Down)</td></tr>
-                <tr><td><kbd>W</kbd></td><td>Go for a Walk in the Park</td></tr>
-                <tr><td><kbd>Q</kbd></td><td>Cycle Screen Layout (16:9 PiP / Stacked / Side-by-Side)</td></tr>
-                <tr><td><kbd>F1</kbd> / <kbd>Tab</kbd></td><td>Open PC Options, QoL, RTC Time-Skip &amp; Archipelago Panel</td></tr>
-              </tbody>
-            </table>
+        <div class="nd-panel nd-mb">
+          <div class="nd-panel-bar nd-panel-bar-actions">
+            <span>Received Progression Items</span>
+            <button type="button" class="nd-flat-btn" id="resetTracker">Reset</button>
           </div>
-
-          <div class="ds-card">
-            <h3>What's Built In</h3>
-            <ul class="feature-list">
-              <li><strong>Native 16:9 &amp; 21:9 Widescreen:</strong> Expanded 3D projection with crisp unstretched 2D HUD and aspect-corrected touch input.</li>
-              <li><strong>60 FPS Presentation:</strong> Decoupled 60 FPS rendering over 30 Hz simulation with full 30-bone <code>NSBCA</code> skeletal animations.</li>
-              <li><strong>Real Retail Asset Decoding:</strong> Reads <code>NARC</code>, LZ77/RLE/Huffman, <code>NCLR/NCGR/NSCR/JNCD</code> 2D UI, <code>NSBMD</code> models, and <code>SDAT</code> <code>SBNK/SWAR/SSEQ</code> audio directly from your ROM.</li>
-              <li><strong>PC Mic + No-Mic Accessibility:</strong> Live microphone capture plus a 10-command No-Mic Voice Trick Picker.</li>
-              <li><strong>Atomic Saves &amp; DS Importer:</strong> Checksummed Nitro <code>CARD</code> saves with rolling backups plus retail <code>.sav</code> / DeSmuME <code>.dsv</code> import.</li>
-            </ul>
+          <div class="nd-panel-body">
+            <div class="nd-item-row">
+              <button type="button" class="nd-item-btn ib-blue" data-item="disc"><span>Disc Permits</span><strong><span id="cnt-disc">0</span>/4</strong></button>
+              <button type="button" class="nd-item-btn ib-green" data-item="agility"><span>Agility Permits</span><strong><span id="cnt-agility">0</span>/4</strong></button>
+              <button type="button" class="nd-item-btn ib-red" data-item="obedience"><span>Obedience Permits</span><strong><span id="cnt-obedience">0</span>/4</strong></button>
+              <button type="button" class="nd-item-btn ib-gold" data-item="flying_disc"><span>Flying Disc</span><strong id="cnt-flying_disc">No</strong></button>
+              <button type="button" class="nd-item-btn ib-gray" data-item="trick_book"><span>Trick Books</span><strong><span id="cnt-trick_book">0</span>/2</strong></button>
+            </div>
+            <div class="nd-filter-row" role="group" aria-label="Filter locations">
+              <button type="button" class="nd-seg is-active" data-filter="all">All (52)</button>
+              <button type="button" class="nd-seg" data-filter="reachable">Open</button>
+              <button type="button" class="nd-seg" data-filter="checked">Done</button>
+              <button type="button" class="nd-seg" data-filter="locked">Locked</button>
+            </div>
           </div>
         </div>
-      </section>
 
-      <!-- TAB 5: DOWNLOAD -->
-      <section class="ds-pane" id="pane-download" role="tabpanel" hidden>
-        <div class="pane-head pane-head-gold">
-          <h2>Download <span id="dlVersionHeading">v0.2.0</span></h2>
-          <p>Prebuilt Vanilla and Archipelago archives plus <code>nintendogs.apworld</code> — zero Nintendo assets included.</p>
+        <div class="nd-loc-groups" id="locationGroups"></div>
+      </div>
+    </section>
+
+    <!-- PANE 4: INFORMATION / CONTROLS (cns_option_group.png slate header + crisp white/gray checker) -->
+    <section class="nd-screen" id="pane-features" role="tabpanel" hidden>
+      <div class="nd-header nd-header-info">
+        <span class="nd-header-sub">Controls, native enhancements &amp; architecture</span>
+        <h2>Information</h2>
+      </div>
+      <div class="nd-body">
+        <div class="nd-grid-2">
+          <div class="nd-panel">
+            <div class="nd-panel-bar">Controls</div>
+            <div class="nd-panel-body">
+              <table class="nd-table">
+                <tbody>
+                  <tr><td><kbd>Mouse</kbd></td><td>Pet puppy, scrub in Bath Room, tap retail menus, time Contest meter</td></tr>
+                  <tr><td><kbd>Enter</kbd> / <kbd>Z</kbd></td><td>Confirm / Feed &amp; Water / Compete</td></tr>
+                  <tr><td><kbd>X</kbd></td><td>Back / Brush &amp; Wash</td></tr>
+                  <tr><td><kbd>A</kbd></td><td>Throw 3D Tennis Ball / Disc</td></tr>
+                  <tr><td><kbd>S</kbd></td><td>Trigger No-Mic Voice Trick</td></tr>
+                  <tr><td><kbd>Arrows</kbd></td><td>Orbit 3D camera (Left/Right) · Switch breeds or menu items (Up/Down)</td></tr>
+                  <tr><td><kbd>W</kbd></td><td>Go for a Walk in the Park</td></tr>
+                  <tr><td><kbd>Q</kbd></td><td>Cycle Screen Layout (16:9 PiP / Stacked / Side-by-Side)</td></tr>
+                  <tr><td><kbd>F1</kbd> / <kbd>Tab</kbd></td><td>PC Options, QoL, RTC Time-Skip &amp; Archipelago Panel</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="nd-panel">
+            <div class="nd-panel-bar">Native Port Features</div>
+            <div class="nd-panel-body">
+              <ul class="nd-list">
+                <li><strong>Native 16:9 &amp; 21:9 Widescreen:</strong> Expanded 3D projection with unstretched 2D HUD and aspect-corrected touch mapping.</li>
+                <li><strong>60 FPS Presentation:</strong> Decoupled 60 FPS rendering over 30 Hz simulation with full 30-bone <code>NSBCA</code> skeletal skinning.</li>
+                <li><strong>Real Retail Asset Decoding:</strong> Reads <code>NARC</code>, LZ77/RLE/Huffman, <code>NCLR/NCGR/NSCR/JNCD</code> 2D UI, <code>NSBMD</code> models, and <code>SDAT</code> <code>SBNK/SWAR/SSEQ</code> audio directly from your ROM.</li>
+                <li><strong>PC Mic + No-Mic Fallback:</strong> Live microphone capture plus a 10-command No-Mic Voice Trick Picker.</li>
+                <li><strong>Atomic Saves &amp; DS Importer:</strong> Checksummed Nitro <code>CARD</code> saves with rolling backups plus retail <code>.sav</code> / DeSmuME <code>.dsv</code> import.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANE 5: SHOPPING / DOWNLOAD (map_00.png cyan Shopping header + sharp architectural tiles) -->
+    <section class="nd-screen" id="pane-download" role="tabpanel" hidden>
+      <div class="nd-header nd-header-shop">
+        <span class="nd-header-sub">Clean builds without Nintendo assets · <span id="dlVersionHeading">v0.2.0</span></span>
+        <h2>Shopping · Download</h2>
+      </div>
+      <div class="nd-body">
+        <div class="nd-shop-grid">
+          <a class="nd-shop-tile tile-tan" id="dlWinAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">Windows x64</span>
+            <div class="nd-shop-inner">
+              <strong>Archipelago + Play Solo</strong>
+              <code>nintendogs-decrypted-ap-win64.zip</code>
+            </div>
+          </a>
+          <a class="nd-shop-tile tile-tan" id="dlWinVanilla" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">Windows x64</span>
+            <div class="nd-shop-inner">
+              <strong>Vanilla Native Port</strong>
+              <code>nintendogs-decrypted-vanilla-win64.zip</code>
+            </div>
+          </a>
+          <a class="nd-shop-tile tile-green" id="dlLinuxAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">Linux / Steam Deck</span>
+            <div class="nd-shop-inner">
+              <strong>Archipelago + Play Solo</strong>
+              <code>nintendogs-decrypted-ap-linux-x64.zip</code>
+            </div>
+          </a>
+          <a class="nd-shop-tile tile-cyan" id="dlMacAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">macOS Apple Silicon</span>
+            <div class="nd-shop-inner">
+              <strong>Archipelago + Play Solo</strong>
+              <code>nintendogs-decrypted-ap-macos-arm64.zip</code>
+            </div>
+          </a>
+          <a class="nd-shop-tile tile-lav" id="dlApworld" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">Archipelago World</span>
+            <div class="nd-shop-inner">
+              <strong>nintendogs.apworld</strong>
+              <code>Archipelago/custom_worlds/</code>
+            </div>
+          </a>
+          <a class="nd-shop-tile tile-gray" href="https://github.com/Decryptu/nintendogs-decrypted/releases" target="_blank" rel="noopener">
+            <span class="nd-shop-bar">All Releases</span>
+            <div class="nd-shop-inner">
+              <strong>GitHub Releases</strong>
+              <code>Changelogs &amp; all platform builds</code>
+            </div>
+          </a>
         </div>
 
-        <div class="dl-grid" id="downloadGrid">
-          <a class="dl-card dl-win" id="dlWinAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
-            <span class="dl-badge">Windows x64</span>
-            <strong>Archipelago + Play Solo</strong>
-            <small>nintendogs-decrypted-ap-win64.zip</small>
-          </a>
-          <a class="dl-card dl-win" id="dlWinVanilla" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
-            <span class="dl-badge">Windows x64</span>
-            <strong>Vanilla Native Port</strong>
-            <small>nintendogs-decrypted-vanilla-win64.zip</small>
-          </a>
-          <a class="dl-card dl-linux" id="dlLinuxAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
-            <span class="dl-badge">Linux / Steam Deck</span>
-            <strong>Archipelago + Play Solo</strong>
-            <small>nintendogs-decrypted-ap-linux-x64.zip</small>
-          </a>
-          <a class="dl-card dl-mac" id="dlMacAp" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
-            <span class="dl-badge">macOS Apple Silicon</span>
-            <strong>Archipelago + Play Solo</strong>
-            <small>nintendogs-decrypted-ap-macos-arm64.zip</small>
-          </a>
-          <a class="dl-card dl-apworld" id="dlApworld" href="https://github.com/Decryptu/nintendogs-decrypted/releases/latest" target="_blank" rel="noopener">
-            <span class="dl-badge">Archipelago World</span>
-            <strong>nintendogs.apworld</strong>
-            <small>Drop into Archipelago/custom_worlds/</small>
-          </a>
-          <a class="dl-card dl-all" href="https://github.com/Decryptu/nintendogs-decrypted/releases" target="_blank" rel="noopener">
-            <span class="dl-badge">All Releases</span>
-            <strong>GitHub Releases Page</strong>
-            <small>Full changelogs &amp; all platform builds</small>
-          </a>
-        </div>
-
-        <div class="ds-card build-card">
-          <h3>Build From Source</h3>
-          <div class="cmd-box">
-            <pre><code id="buildCmd">cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON
+        <div class="nd-panel">
+          <div class="nd-panel-bar">Build From Source</div>
+          <div class="nd-panel-body">
+            <div class="nd-cmd nd-cmd-last">
+              <pre><code id="buildCmd">cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON
 cmake --build build-ap
 ctest --test-dir build-ap --output-on-failure</code></pre>
-            <button type="button" class="ds-mini-btn copy-btn" data-copy-target="buildCmd">Copy</button>
+              <button type="button" class="nd-flat-btn copy-btn" data-copy-target="buildCmd">Copy</button>
+            </div>
           </div>
         </div>
-      </section>
-    </main>
+      </div>
+    </section>
+  </main>
 
-    <footer class="ds-footer">
-      <p>
-        MIT License · Independent clean-room native port — contains no game assets or ROMs (bring your own cartridge dump).
-        Nintendogs and Nintendo DS are trademarks of Nintendo Co., Ltd.; this project is not affiliated with or endorsed by Nintendo.
-      </p>
-    </footer>
-  </div>
+  <!-- Clean warm-gray DS bottom bar (matching kennel_portal.png & map_00.png footer strip) -->
+  <footer class="nd-footer">
+    <div class="nd-footer-inner">
+      MIT License · Clean-room native PC port — contains no retail game assets or ROMs (bring your own cartridge dump).
+      Nintendogs and Nintendo DS are trademarks of Nintendo Co., Ltd.; not affiliated with or endorsed by Nintendo.
+    </div>
+  </footer>
 
   <script src="app.js" defer></script>
 </body>
