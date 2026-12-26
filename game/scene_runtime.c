@@ -1,10 +1,12 @@
 #include "scene_runtime.h"
 
+#include "breed_catalog.h"
 #include "ds_2d.h"
 #include "ds_3d.h"
 #include "ds_audio.h"
 #include "hud_overlay.h"
 #include "nitro.h"
+#include "pc_config_io.h"
 #include "rom_scene_loader.h"
 
 #include <math.h>
@@ -12,18 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *kStarterBreedPaths[6] = {
-    "/DogArc/Mdf_a.narc", /* Miniature Dachshund */
-    "/DogArc/Gld_a.narc", /* Golden Retriever */
-    "/DogArc/Bgl_a.narc", /* Beagle */
-    "/DogArc/Pug_a.narc", /* Pug */
-    "/DogArc/Hsk_a.narc", /* Siberian Husky */
-    "/DogArc/Siz_a.narc", /* Shih Tzu */
-};
-
-static const char *kStarterBreedNames[6] = {
-    "Miniature Dachshund", "Golden Retriever", "Beagle",
-    "Pug", "Siberian Husky", "Shih Tzu"
+static const char *kContestVenuePaths[GAME_CONTEST_COUNT] = {
+    "/Field/GP_Park1.nsbmd",    /* Disc Competition */
+    "/Field/GP_Arena1.nsbmd",   /* Agility Trial */
+    "/Field/GP_theater1.nsbmd", /* Obedience Trial */
 };
 
 static const char *kRoomPaths[8] = {
@@ -171,8 +165,17 @@ static void render_home_3d_puppy(const SceneRuntime *rt) {
     G3_SwapBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_Z);
 }
 
+static int next_unlocked_breed(const GameState *gs, int cur, int dir) {
+    for (int step = 1; step <= NINTENDOGS_TOTAL_BREEDS; ++step) {
+        int cand = (cur + dir * step + NINTENDOGS_TOTAL_BREEDS * 4) % NINTENDOGS_TOTAL_BREEDS;
+        if (gs->unlocked_breeds_mask & (1u << cand)) return cand;
+    }
+    return 0;
+}
+
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
     rt->scene = next_scene;
+    rt->requested_sseq_idx = (next_scene == SCENE_HOME_ROOM || next_scene == SCENE_SHOP) ? 1 : 0;
     GX_SetGraphicsMode(GX_DISPMODE_GRAPHICS, GX_BGMODE_0,
                        (next_scene == SCENE_HOME_ROOM) ? GX_BG0_AS_3D : GX_BG0_AS_2D);
 
@@ -210,7 +213,8 @@ void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene) {
         rom_load_2d_narc_to_engine("/2D/cns_compe_select.narc", 0, NULL);
         rom_load_2d_narc_to_engine("/2D/cns_dog_info_compe.narc", 1, NULL);
         if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
-        rt->room_model_loaded = rom_load_nsbmd_model("/Field/GP_Arena1.nsbmd", &rt->room_model);
+        rt->room_model_loaded = rom_load_nsbmd_model(
+            kContestVenuePaths[rt->selected_contest % GAME_CONTEST_COUNT], &rt->room_model);
         break;
     case SCENE_SHOP:
         rt->shop_preview_room = rt->current_room_idx;
@@ -242,7 +246,7 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     rt->camera_yaw = 25.0f;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     if (rom_mounted) {
-        rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[0], &rt->dog_model);
+        rt->dog_model_loaded = rom_load_nsbmd_model(breed_catalog_arc_path(0), &rt->dog_model);
         rt->room_model_loaded = rom_load_nsbmd_model(kRoomPaths[0], &rt->room_model);
         rt->toy_model_loaded = rom_load_nsbmd_model("/Item/BallA.narc", &rt->toy_model);
         rt->disc_model_loaded = rom_load_nsbmd_model("/Item/FrisbeeA.narc", &rt->disc_model);
@@ -481,6 +485,34 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
     }
     hud_draw_text(14.0f, (float)window_h - 22.0f, 1.45f, hint, 0.86f, 0.90f, 0.94f, 0.95f);
 
+    /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay */
+    if (rt->options_open) {
+        float ow = 460.0f, oh = 296.0f;
+        float ox = ((float)window_w - ow) * 0.5f;
+        float oy = ((float)window_h - oh) * 0.5f;
+        hud_draw_rect(ox, oy, ow, oh, 0.05f, 0.07f, 0.11f, 0.94f);
+        hud_draw_text(ox + 16.0f, oy + 14.0f, 1.9f, "PC OPTIONS / QOL / NO-MIC TRICKS", 0.35f, 0.88f, 0.76f, 1.0f);
+
+        char opt_lines[8][72];
+        snprintf(opt_lines[0], sizeof(opt_lines[0]), "1. CYCLE SCREEN LAYOUT (PIP/STACKED/SIDE)");
+        snprintf(opt_lines[1], sizeof(opt_lines[1]), "2. CYCLE ASPECT RATIO (16:9 / 21:9 / 4:3)");
+        snprintf(opt_lines[2], sizeof(opt_lines[2]), "3. TOGGLE TARGET FPS (60 / 30)");
+        snprintf(opt_lines[3], sizeof(opt_lines[3]), "4. BGM MUSIC: %s", rt->bgm_muted ? "MUTED" : "ON");
+        snprintf(opt_lines[4], sizeof(opt_lines[4]), "5. RTC TIME SKIP (+1 HOUR)");
+        snprintf(opt_lines[5], sizeof(opt_lines[5]), "6. RTC RESET CLOCK");
+        snprintf(opt_lines[6], sizeof(opt_lines[6]), "7. NO-MIC TRICK: %s",
+                 ds_voice_command_name((DsVoiceCommand)rt->next_trick_idx));
+        snprintf(opt_lines[7], sizeof(opt_lines[7]), "8. SAVE CARD + NINTENDOGS.INI");
+
+        for (int i = 0; i < 8; ++i) {
+            float ry = oy + 46.0f + (float)i * 29.0f;
+            if (i == rt->options_cursor) {
+                hud_draw_rect(ox + 10.0f, ry - 4.0f, ow - 20.0f, 24.0f, 0.18f, 0.45f, 0.38f, 0.92f);
+            }
+            hud_draw_text(ox + 18.0f, ry + 2.0f, 1.5f, opt_lines[i], 0.96f, 0.98f, 1.0f, 1.0f);
+        }
+    }
+
     /* Top-center toast notification */
     if (rt->toast_timer > 0.0f && rt->toast_text[0] != '\0') {
         float tw = 440.0f;
@@ -517,6 +549,74 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     bool touch_click = in->touch_down && !rt->prev_touch;
     rt->prev_keys = in->keys_held;
     rt->prev_touch = in->touch_down;
+
+    /* Global PC Options / QoL overlay toggle on SELECT (Backspace) */
+    if (pressed & PLATFORM_KEY_SELECT) {
+        rt->options_open = !rt->options_open;
+        return;
+    }
+
+    if (rt->options_open) {
+        if (pressed & PLATFORM_KEY_UP) {
+            rt->options_cursor = (rt->options_cursor + 7) % 8;
+        } else if (pressed & PLATFORM_KEY_DOWN) {
+            rt->options_cursor = (rt->options_cursor + 1) % 8;
+        } else if (pressed & PLATFORM_KEY_B) {
+            rt->options_open = false;
+        } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
+            switch (rt->options_cursor) {
+            case 0: {
+                int next = ((int)pc_cfg->compositor.layout + 1) % 3;
+                pc_cfg->compositor.layout = (PlatformScreenLayout)next;
+                scene_runtime_show_toast(rt, next == 0 ? "LAYOUT: STACKED" : (next == 1 ? "LAYOUT: SIDE-BY-SIDE" : "LAYOUT: 16:9 PIP"));
+                break;
+            }
+            case 1: {
+                int next = ((int)pc_cfg->aspect_mode + 1) % 3;
+                pc_cfg->aspect_mode = (PcAspectMode)next;
+                scene_runtime_show_toast(rt, next == 0 ? "ASPECT: 4:3" : (next == 1 ? "ASPECT: 16:9" : "ASPECT: 21:9"));
+                break;
+            }
+            case 2:
+                pc_cfg->target_fps = (pc_cfg->target_fps >= 60) ? 30 : 60;
+                scene_runtime_show_toast(rt, pc_cfg->target_fps >= 60 ? "TARGET: 60 FPS" : "TARGET: 30 FPS");
+                break;
+            case 3:
+                rt->bgm_muted = !rt->bgm_muted;
+                rt->bgm_mute_dirty = true;
+                scene_runtime_show_toast(rt, rt->bgm_muted ? "BGM: MUTED" : "BGM: ON");
+                break;
+            case 4:
+                pc_rtc_skip_hours(pc_cfg, 1);
+                scene_runtime_show_toast(rt, "RTC SKIPPED +1 HOUR!");
+                break;
+            case 5:
+                pc_rtc_reset_offset(pc_cfg);
+                scene_runtime_show_toast(rt, "RTC CLOCK RESET!");
+                break;
+            case 6: {
+                int dog = rt->gs.selected_dog;
+                DsVoiceCommand cmd = (DsVoiceCommand)rt->next_trick_idx;
+                ds_mic_trigger_voice_command(ds_mic_get_state(), cmd);
+                if (dog >= 0) game_poll_mic_trick(&rt->gs, dog);
+                scene_runtime_show_toast(rt, ds_voice_command_name(cmd));
+                rt->next_trick_idx++;
+                if (rt->next_trick_idx >= DS_VOICE_CMD_COUNT) rt->next_trick_idx = DS_VOICE_CMD_CALL_DOG;
+                break;
+            }
+            case 7: {
+                PcRuntimePrefs prefs;
+                prefs.enh = *pc_cfg;
+                prefs.bgm_muted = rt->bgm_muted;
+                bool ok_card = game_save_to_card(&rt->gs);
+                bool ok_ini = pc_prefs_save_ini("nintendogs.ini", &prefs);
+                scene_runtime_show_toast(rt, (ok_card && ok_ini) ? "SAVED CARD & NINTENDOGS.INI!" : "SAVED CONFIG!");
+                break;
+            }
+            }
+        }
+        return;
+    }
 
     /* Global layout cycle on L button (Q key) */
     if (pressed & PLATFORM_KEY_L) {
@@ -561,11 +661,11 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
 
     case SCENE_KENNEL_ADOPT:
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
-            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : 5;
-            rt->current_breed_idx = (rt->current_breed_idx + dir) % 6;
+            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : -1;
+            rt->current_breed_idx = next_unlocked_breed(&rt->gs, rt->current_breed_idx, dir);
             if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
-            rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[rt->current_breed_idx], &rt->dog_model);
-            scene_runtime_show_toast(rt, kStarterBreedNames[rt->current_breed_idx]);
+            rt->dog_model_loaded = rom_load_nsbmd_model(breed_catalog_arc_path((uint8_t)rt->current_breed_idx), &rt->dog_model);
+            scene_runtime_show_toast(rt, breed_catalog_name((uint8_t)rt->current_breed_idx));
         } else if (pressed & PLATFORM_KEY_B) {
             scene_runtime_switch(rt, SCENE_MAIN_MENU);
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
@@ -591,12 +691,13 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             rt->pet_sparkle = 1.0f;
         }
         if (pressed & (PLATFORM_KEY_UP | PLATFORM_KEY_DOWN)) {
-            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : 5;
-            rt->current_breed_idx = (rt->current_breed_idx + dir) % 6;
+            int dir = (pressed & PLATFORM_KEY_UP) ? 1 : -1;
+            rt->current_breed_idx = next_unlocked_breed(&rt->gs, rt->current_breed_idx, dir);
             if (rt->dog_model_loaded) nsbmd_free(&rt->dog_model);
-            rt->dog_model_loaded = rom_load_nsbmd_model(kStarterBreedPaths[rt->current_breed_idx], &rt->dog_model);
+            rt->dog_model_loaded = rom_load_nsbmd_model(breed_catalog_arc_path((uint8_t)rt->current_breed_idx), &rt->dog_model);
+            scene_runtime_show_toast(rt, breed_catalog_name((uint8_t)rt->current_breed_idx));
             printf("[Breed] Switched 3D model to %s (%u verts, %u tex)\n",
-                   kStarterBreedNames[rt->current_breed_idx],
+                   breed_catalog_name((uint8_t)rt->current_breed_idx),
                    rt->dog_model.vertex_count, rt->dog_model.texture_count);
             fflush(stdout);
         }
@@ -721,6 +822,9 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 printf("[Contest] %s\n", msg);
                 fflush(stdout);
                 rt->selected_contest++;
+                if (rt->room_model_loaded) nsbmd_free(&rt->room_model);
+                rt->room_model_loaded = rom_load_nsbmd_model(
+                    kContestVenuePaths[rt->selected_contest % GAME_CONTEST_COUNT], &rt->room_model);
             }
         }
         break;

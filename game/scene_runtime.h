@@ -60,6 +60,13 @@ typedef struct SceneRuntime {
     int shop_preview_room;
     int menu_cursor;
 
+    /* In-game PC Options / QoL / No-Mic Trick Picker overlay */
+    bool options_open;
+    int options_cursor;
+    bool bgm_muted;
+    bool bgm_mute_dirty;
+    int requested_sseq_idx;
+
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];
     uint32_t rom_sfx_rate[4];

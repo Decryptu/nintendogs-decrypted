@@ -6,6 +6,7 @@
 #include "game_boot.h"
 #include "nds_rom.h"
 #include "nitro.h"
+#include "pc_config_io.h"
 #include "pc_options.h"
 #include "platform_app.h"
 #include "rom_scene_loader.h"
@@ -69,6 +70,10 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     PlatformInputState in;
     platform_app_get_input(ctx->app, &in);
     scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
+    if (ctx->runtime.bgm_mute_dirty) {
+        sseq_player_set_muted(&g_bgm_player, ctx->runtime.bgm_muted);
+        ctx->runtime.bgm_mute_dirty = false;
+    }
 #ifdef NINTENDOGS_AP
     if (ctx->ap) {
         ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
@@ -137,8 +142,10 @@ int main(int argc, char **argv) {
     const char *ap_pass = NULL;
 #endif
 
-    PcEnhancementConfig pc_cfg;
-    pc_options_default(&pc_cfg);
+    PcRuntimePrefs prefs;
+    pc_prefs_default(&prefs);
+    pc_prefs_load_ini("nintendogs.ini", &prefs);
+    PcEnhancementConfig pc_cfg = prefs.enh;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
@@ -217,6 +224,7 @@ int main(int argc, char **argv) {
 
     NITRO_HostBindPlatformApp(app);
     sseq_player_init(&g_bgm_player, DS_AUDIO_SAMPLE_RATE);
+    sseq_player_set_muted(&g_bgm_player, prefs.bgm_muted);
     platform_app_audio_start(app, DS_AUDIO_SAMPLE_RATE, host_audio_callback, ds_audio_get_mixer());
     platform_app_mic_start(app, 8000u, host_mic_callback, ds_mic_get_state());
     if (rom) {

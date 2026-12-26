@@ -37,6 +37,7 @@ CLAUDE.md
 # Runtime state and caches
 /.cache/
 /saves/
+nintendogs.ini
 *.log
 
 # Compiler outputs

@@ -2,6 +2,8 @@ add_library(nintendogs_game STATIC
     engine_boot.c
     gameplay.c
     pc_options.c
+    pc_config_io.c
+    breed_catalog.c
     rom_scene_loader.c
     scene_runtime.c
     adge_decomp.c

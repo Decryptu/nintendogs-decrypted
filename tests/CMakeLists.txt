@@ -42,6 +42,10 @@ add_executable(test_nsbmd_nsbca test_nsbmd_nsbca.c)
 target_link_libraries(test_nsbmd_nsbca PRIVATE nintendogs_game)
 add_test(NAME test_nsbmd_nsbca COMMAND test_nsbmd_nsbca)
 
+add_executable(test_config_and_breeds test_config_and_breeds.c)
+target_link_libraries(test_config_and_breeds PRIVATE nintendogs_game)
+add_test(NAME test_config_and_breeds COMMAND test_config_and_breeds)
+
 if(NINTENDOGS_AP)
     add_executable(test_ap_client test_ap_client.cpp)
     target_link_libraries(test_ap_client PRIVATE nintendogs_ap)
