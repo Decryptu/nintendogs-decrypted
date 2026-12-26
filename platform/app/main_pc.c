@@ -1,18 +1,29 @@
+#include "compositor.h"
+#include "ds_2d.h"
+#include "ds_3d.h"
+#include "editions.h"
 #include "game_boot.h"
 #include "nds_rom.h"
 #include "nitro.h"
+#include "pc_options.h"
 #include "platform_app.h"
+#include "rom_scene_loader.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void print_usage(const char *argv0) {
-    printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>]\n", argv0);
+    printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>] [--list-fs <dir>] [--layout stacked|side|pip]\n", argv0);
 }
 
 typedef struct HostLoopCtx {
     PlatformApp *app;
+    PcEnhancementConfig pc_cfg;
+    PcFramePacer pacer;
+    uint64_t last_time_us;
+    int width;
+    int height;
     bool headless;
 } HostLoopCtx;
 
@@ -22,32 +33,103 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     if (!platform_app_poll(ctx->app)) {
         return FALSE;
     }
+
+    uint64_t now = platform_time_us();
+    double dt = (ctx->last_time_us > 0) ? ((double)(now - ctx->last_time_us) / 1000000.0) : (1.0 / 60.0);
+    ctx->last_time_us = now;
+    pc_pacer_advance(&ctx->pacer, dt);
+
+    /* Render both DS 2D engines (with BG0 3D composited when active). */
+    Ds2dEngine *eng_main = ds2d_get_engine(0);
+    Ds2dEngine *eng_sub = ds2d_get_engine(1);
+    ds2d_engine_render(eng_main);
+    ds2d_engine_render(eng_sub);
+
     if (!ctx->headless) {
+        bool main_on_top = (GX_GetDispSelect() == GX_DISP_SELECT_MAIN_SUB);
+        const uint32_t *top_fb = main_on_top ? eng_main->framebuffer : eng_sub->framebuffer;
+        const uint32_t *bot_fb = main_on_top ? eng_sub->framebuffer : eng_main->framebuffer;
+
+        ds_compositor_present_gl(&ctx->pc_cfg.compositor,
+                                 ctx->width, ctx->height,
+                                 top_fb, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT,
+                                 bot_fb, DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
         platform_app_present(ctx->app);
-        platform_sleep_ms(16);
+        platform_sleep_ms(ctx->pc_cfg.target_fps >= 60 ? 16u : 33u);
     }
     return TRUE;
 }
 
+static void list_nitrofs_dir(const NdsRom *rom, const char *dir_path) {
+    uint16_t dir_id = nds_rom_find_dir(rom, dir_path);
+    if (dir_id == 0) {
+        printf("NitroFS directory not found: '%s'\n", dir_path);
+        return;
+    }
+    NdsDirEntry entries[256];
+    size_t total = nds_rom_list_dir(rom, dir_id, entries, 256);
+    printf("NitroFS '%s' (dir_id=0x%04X, %zu entries):\n", dir_path, dir_id, total);
+    size_t shown = (total < 256) ? total : 256;
+    for (size_t i = 0; i < shown; ++i) {
+        if (entries[i].is_directory) {
+            printf("  [DIR ] %s/ (0x%04X)\n", entries[i].name, entries[i].id);
+        } else {
+            NdsFileInfo fi;
+            uint32_t sz = nds_rom_get_file_by_id(rom, entries[i].id, &fi) ? fi.size : 0u;
+            printf("  [FILE] %-32s (id=%4u, %8u bytes)\n", entries[i].name, entries[i].id, sz);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *rom_path = "assets/nintendogs-dachshund-usa.nds";
+    const char *list_fs_path = NULL;
     bool headless = false;
     u32 max_frames = 0;
+
+    PcEnhancementConfig pc_cfg;
+    pc_options_default(&pc_cfg);
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
             rom_path = argv[++i];
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = true;
-            if (max_frames == 0) {
-                max_frames = 5;
-            }
+            if (max_frames == 0) max_frames = 5;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             max_frames = (u32)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--list-fs") == 0) {
+            list_fs_path = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "/";
+        } else if (strcmp(argv[i], "--layout") == 0 && i + 1 < argc) {
+            const char *lay = argv[++i];
+            if (strcmp(lay, "stacked") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_STACKED;
+            else if (strcmp(lay, "side") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_SIDE_BY_SIDE;
+            else pc_cfg.compositor.layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
         }
+    }
+
+    NdsRom *rom = nds_rom_open_file(rom_path);
+    if (rom) {
+        const NdsRomHeader *h = nds_rom_header(rom);
+        NintendogsEditionInfo ed;
+        bool known = nds_detect_edition(h, &ed);
+        printf("Loaded ROM: '%s' [%s] — %s (CRC16 %s, %u files, %u ARM9 overlays)\n",
+               h->game_title, h->game_code,
+               known ? ed.display_name : "Unknown Edition",
+               nds_rom_verify_header_crc(rom) ? "OK" : "MISMATCH",
+               nds_rom_file_count(rom),
+               nds_rom_arm9_overlay_count(rom));
+        if (list_fs_path) {
+            list_nitrofs_dir(rom, list_fs_path);
+            nds_rom_close(rom);
+            return 0;
+        }
+    } else {
+        printf("No retail .nds ROM found at '%s' (supply your own dump to boot).\n", rom_path);
+        if (list_fs_path) return 1;
     }
 
     PlatformAppConfig cfg = {0};
@@ -60,31 +142,37 @@ int main(int argc, char **argv) {
 #endif
     cfg.width = 1280;
     cfg.height = 720;
-    cfg.layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
+    cfg.layout = pc_cfg.compositor.layout;
     cfg.headless = headless;
 
     PlatformApp *app = platform_app_create(&cfg);
     if (!app) {
         fprintf(stderr, "Failed to initialize platform shell.\n");
+        if (rom) nds_rom_close(rom);
         return 1;
     }
 
     NITRO_HostBindPlatformApp(app);
-
-    NdsRom *rom = nds_rom_open_file(rom_path);
     if (rom) {
         FS_HostMountRom(rom);
-        const NdsRomHeader *h = nds_rom_header(rom);
-        printf("Loaded ROM: '%s' [%s] (CRC16 %s, %u files, %u ARM9 overlays)\n",
-               h->game_title, h->game_code,
-               nds_rom_verify_header_crc(rom) ? "OK" : "MISMATCH",
-               nds_rom_file_count(rom),
-               nds_rom_arm9_overlay_count(rom));
-    } else {
-        printf("No retail .nds ROM found at '%s' (supply your own dump to boot).\n", rom_path);
+        RomSceneSummary rs = rom_load_title_scene();
+        printf("Retail Assets: title_00=%s (%u colors), title_bg_00=%s (%u colors), sound_data.sdat=%s (%u FAT audio files)\n",
+               rs.title_main_loaded ? "OK" : "N/A", rs.title_main_colors,
+               rs.title_sub_loaded ? "OK" : "N/A", rs.title_sub_colors,
+               rs.sdat_loaded ? "OK" : "N/A", rs.sdat_fat_entries);
     }
+    pc_options_apply(&pc_cfg, cfg.width, cfg.height);
 
-    HostLoopCtx ctx = {app, headless};
+    HostLoopCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.app = app;
+    ctx.pc_cfg = pc_cfg;
+    pc_pacer_init(&ctx.pacer);
+    ctx.last_time_us = platform_time_us();
+    ctx.width = cfg.width;
+    ctx.height = cfg.height;
+    ctx.headless = headless;
+
     game_set_host_frame_hook(host_frame_callback, &ctx);
     game_set_max_frames(max_frames);
     NitroMain();
@@ -95,9 +183,7 @@ int main(int argc, char **argv) {
 
     FS_HostMountRom(NULL);
     NITRO_HostBindPlatformApp(NULL);
-    if (rom) {
-        nds_rom_close(rom);
-    }
+    if (rom) nds_rom_close(rom);
     platform_app_destroy(app);
     return 0;
 }
