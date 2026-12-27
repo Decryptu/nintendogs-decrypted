@@ -56,7 +56,14 @@ static void decode_jnt0_rot(const NsbcaAnim *anim, uint16_t ridx, float rot[3][3
             rot[r2][c1] = c; rot[r2][c2] = d;
         }
     } else {
-        /* Full 3x3 rotation (rot5): 10 bytes per entry (5 x int16) */
+        /* Full 3x3 rotation (rot5): 10 bytes per entry (5 x int16).
+         * Upper 13 bits of d0..d4 are s0.12 for r00, r01, r02, r10, r11.
+         * r12 (13-bit signed s0.12) is packed across the low bits:
+         *   bit 12 (sign) = d4 & 1
+         *   bits 11..9    = d0 & 7
+         *   bits  8..6    = d1 & 7
+         *   bits  5..3    = d2 & 7
+         *   bits  2..0    = d3 & 7 */
         size_t off = (size_t)anim->ofs_rot5 + (size_t)idx * 10u;
         if (off + 10u > arem) return;
         int16_t d0 = rd_s16(ab + off + 0u);
@@ -71,12 +78,12 @@ static void decode_jnt0_rot(const NsbcaAnim *anim, uint16_t ridx, float rot[3][3
         rot[1][0] = (float)(d3 >> 3) / 4096.0f;
         rot[1][1] = (float)(d4 >> 3) / 4096.0f;
 
-        uint32_t r12_raw = ((uint32_t)(d0 & 7) << 12) |
-                           ((uint32_t)(d1 & 7) << 9)  |
-                           ((uint32_t)(d2 & 7) << 6)  |
-                           ((uint32_t)(d3 & 7) << 3)  |
-                           ((uint32_t)(d4 & 7));
-        int32_t r12_s = (r12_raw & 0x4000u) ? (int32_t)(r12_raw | 0xFFFF8000u) : (int32_t)r12_raw;
+        uint32_t r12_raw = ((uint32_t)(d4 & 1) << 12) |
+                           ((uint32_t)(d0 & 7) << 9)  |
+                           ((uint32_t)(d1 & 7) << 6)  |
+                           ((uint32_t)(d2 & 7) << 3)  |
+                           ((uint32_t)(d3 & 7));
+        int32_t r12_s = (r12_raw & 0x1000u) ? (int32_t)(r12_raw | 0xFFFFE000u) : (int32_t)r12_raw;
         rot[1][2] = (float)r12_s / 4096.0f;
 
         /* Row 2 = Row 0 x Row 1 */
@@ -88,13 +95,13 @@ static void decode_jnt0_rot(const NsbcaAnim *anim, uint16_t ridx, float rot[3][3
 
 static float sample_scalar_track(const uint8_t *ab, size_t arem, uint32_t info, uint32_t data_off,
                                  uint16_t f0, uint16_t f1, float alpha) {
-    uint32_t last_frame = info & 0xFFFFu;
+    uint32_t last_frame = (info >> 16) & 0x1FFFu;
     uint32_t step_shift = (info >> 30) & 3u; /* 0 -> 1, 1 -> 2, 2 -> 4 */
     bool is_fx16 = ((info >> 29) & 1u) != 0u;
     uint32_t step = 1u << step_shift;
 
-    uint32_t idx0 = (f0 >= last_frame && last_frame > 0u) ? (last_frame / step) : (f0 / step);
-    uint32_t idx1 = (f1 >= last_frame && last_frame > 0u) ? (last_frame / step) : (f1 / step);
+    uint32_t idx0 = (last_frame > 0u && f0 >= last_frame) ? (last_frame / step) : (f0 / step);
+    uint32_t idx1 = (last_frame > 0u && f1 >= last_frame) ? (last_frame / step) : (f1 / step);
     size_t elem_sz = is_fx16 ? 2u : 4u;
     size_t o0 = (size_t)data_off + (size_t)idx0 * elem_sz;
     size_t o1 = (size_t)data_off + (size_t)idx1 * elem_sz;
@@ -309,22 +316,34 @@ bool nsbca_sample_node_matrix(const NsbcaAnim *anim, int node_idx, float frame_f
             if (pos + 8u <= arem) {
                 uint32_t info = rd_u32(ab + pos);
                 uint32_t doff = rd_u32(ab + pos + 4u);
-                uint32_t last_frame = info & 0xFFFFu;
+                uint32_t last_frame = (info >> 16) & 0x1FFFu;
                 uint32_t step = 1u << ((info >> 30) & 3u);
-                uint32_t idx0 = (f0 >= last_frame && last_frame > 0u) ? (last_frame / step) : (f0 / step);
-                uint32_t idx1 = (f1 >= last_frame && last_frame > 0u) ? (last_frame / step) : (f1 / step);
+                uint32_t idx0 = (last_frame > 0u && f0 >= last_frame) ? (last_frame / step) : (f0 / step);
+                uint32_t idx1 = (last_frame > 0u && f1 >= last_frame) ? (last_frame / step) : (f1 / step);
                 size_t o0 = (size_t)doff + (size_t)idx0 * 2u;
                 size_t o1 = (size_t)doff + (size_t)idx1 * 2u;
                 if (o0 + 2u <= arem) {
                     float r0[3][3], r1[3][3];
                     decode_jnt0_rot(anim, rd_u16(ab + o0), r0);
-                    if (o1 + 2u <= arem && alpha > 1e-4f) {
+                    if (o1 + 2u <= arem && idx1 != idx0 && alpha > 1e-4f) {
                         decode_jnt0_rot(anim, rd_u16(ab + o1), r1);
                         for (int r = 0; r < 3; ++r) {
                             for (int c = 0; c < 3; ++c) {
                                 rot[r][c] = r0[r][c] + (r1[r][c] - r0[r][c]) * alpha;
                             }
                         }
+                        /* Re-orthonormalize interpolated rotation matrix (Gram-Schmidt) */
+                        float n0 = sqrtf(rot[0][0]*rot[0][0] + rot[0][1]*rot[0][1] + rot[0][2]*rot[0][2]);
+                        if (n0 > 1e-5f) { rot[0][0] /= n0; rot[0][1] /= n0; rot[0][2] /= n0; }
+                        float dot01 = rot[0][0]*rot[1][0] + rot[0][1]*rot[1][1] + rot[0][2]*rot[1][2];
+                        rot[1][0] -= dot01 * rot[0][0];
+                        rot[1][1] -= dot01 * rot[0][1];
+                        rot[1][2] -= dot01 * rot[0][2];
+                        float n1 = sqrtf(rot[1][0]*rot[1][0] + rot[1][1]*rot[1][1] + rot[1][2]*rot[1][2]);
+                        if (n1 > 1e-5f) { rot[1][0] /= n1; rot[1][1] /= n1; rot[1][2] /= n1; }
+                        rot[2][0] = rot[0][1]*rot[1][2] - rot[0][2]*rot[1][1];
+                        rot[2][1] = rot[0][2]*rot[1][0] - rot[0][0]*rot[1][2];
+                        rot[2][2] = rot[0][0]*rot[1][1] - rot[0][1]*rot[1][0];
                     } else {
                         memcpy(rot, r0, sizeof(rot));
                     }
@@ -351,11 +370,11 @@ bool nsbca_sample_node_matrix(const NsbcaAnim *anim, int node_idx, float frame_f
                     uint32_t info = rd_u32(ab + pos);
                     uint32_t doff = rd_u32(ab + pos + 4u);
                     /* Scale tracks store pairs of (scale, inv_scale) */
-                    uint32_t last_frame = info & 0xFFFFu;
+                    uint32_t last_frame = (info >> 16) & 0x1FFFu;
                     uint32_t step = 1u << ((info >> 30) & 3u);
                     bool is_fx16 = ((info >> 29) & 1u) != 0u;
                     size_t stride = is_fx16 ? 4u : 8u;
-                    uint32_t idx0 = (f0 >= last_frame && last_frame > 0u) ? (last_frame / step) : (f0 / step);
+                    uint32_t idx0 = (last_frame > 0u && f0 >= last_frame) ? (last_frame / step) : (f0 / step);
                     size_t o0 = (size_t)doff + (size_t)idx0 * stride;
                     if (o0 + (is_fx16 ? 2u : 4u) <= arem) {
                         *sc[axis] = is_fx16 ? ((float)rd_s16(ab + o0) / 4096.0f)

@@ -393,12 +393,17 @@ static void nsb_mat4_invert_affine(NsbMat4 *out, const NsbMat4 *in) {
 
 static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
                                        const NsbMat4 *node_local, int node_cnt,
-                                       NsbMat4 mtx_stack[32]) {
+                                       NsbMat4 mtx_stack[32],
+                                       int shp_init_mtx[256]) {
     for (int i = 0; i < 32; ++i) nsb_mat4_identity(&mtx_stack[i]);
+    if (shp_init_mtx) {
+        for (int i = 0; i < 256; ++i) shp_init_mtx[i] = 0;
+    }
     if (!sbc || sbc_max == 0u) return 0u;
 
     NsbMat4 cur;
     nsb_mat4_identity(&cur);
+    int cur_mtx_idx = 0;
     size_t pos = 0;
     while (pos < sbc_max) {
         uint8_t cmd = sbc[pos++];
@@ -412,10 +417,16 @@ static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
             if (pos < sbc_max) {
                 uint8_t idx = sbc[pos++] & 31u;
                 cur = mtx_stack[idx];
+                cur_mtx_idx = (int)idx;
             }
             break;
         case 0x04u: pos += 1u; break;
-        case 0x05u: pos += 1u; break;
+        case 0x05u:
+            if (pos < sbc_max) {
+                uint8_t sid = sbc[pos++];
+                if (shp_init_mtx) shp_init_mtx[sid] = cur_mtx_idx;
+            }
+            break;
         case 0x06u: { /* NODEDESC: node_id, parent_id, dummy, [dest_idx], [src_idx] */
             if (pos + 3u > sbc_max) { pos = sbc_max; break; }
             uint8_t node_id = sbc[pos++];
@@ -423,13 +434,19 @@ static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
             int dest_idx = -1, src_idx = -1;
             if (opt & 1u) { if (pos < sbc_max) dest_idx = (int)(sbc[pos++] & 31u); }
             if (opt & 2u) { if (pos < sbc_max) src_idx  = (int)(sbc[pos++] & 31u); }
-            if (src_idx >= 0) cur = mtx_stack[src_idx];
+            if (src_idx >= 0) {
+                cur = mtx_stack[src_idx];
+                cur_mtx_idx = src_idx;
+            }
             if (node_id < node_cnt) {
                 NsbMat4 next;
                 nsb_mat4_mul(&next, &cur, &node_local[node_id]);
                 cur = next;
             }
-            if (dest_idx >= 0) mtx_stack[dest_idx] = cur;
+            if (dest_idx >= 0) {
+                mtx_stack[dest_idx] = cur;
+                cur_mtx_idx = dest_idx;
+            }
             break;
         }
         case 0x07u:
@@ -453,6 +470,8 @@ static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
             }
             blended.m[15] = 1.0f;
             mtx_stack[dest_idx] = blended;
+            cur = blended;
+            cur_mtx_idx = (int)dest_idx;
             break;
         }
         case 0x0Bu: break;
@@ -465,8 +484,12 @@ static size_t evaluate_sbc_with_locals(const uint8_t *sbc, size_t sbc_max,
 }
 
 static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t sbc_off,
-                                   NsbMat4 mtx_stack[32], NsbmdModel *out_model) {
+                                   NsbMat4 mtx_stack[32], int shp_init_mtx[256],
+                                   NsbmdModel *out_model) {
     for (int i = 0; i < 32; ++i) nsb_mat4_identity(&mtx_stack[i]);
+    if (shp_init_mtx) {
+        for (int i = 0; i < 256; ++i) shp_init_mtx[i] = 0;
+    }
     if (!mbase || mrem <= 0x40u) return;
 
     NitroDict node_dict;
@@ -493,7 +516,7 @@ static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t s
 
     if (sbc_off >= mrem) return;
     size_t sbc_used = evaluate_sbc_with_locals(mbase + sbc_off, mrem - sbc_off,
-                                               node_local, node_cnt, mtx_stack);
+                                               node_local, node_cnt, mtx_stack, shp_init_mtx);
     if (out_model) {
         if (sbc_used > 0u) {
             out_model->sbc_bytes = (uint8_t *)malloc(sbc_used);
@@ -511,12 +534,12 @@ static void evaluate_bone_matrices(const uint8_t *mbase, size_t mrem, uint32_t s
 }
 
 static void parse_gx_display_list(NsbmdModel *model, const uint8_t *dl, size_t dl_size,
-                                  float pos_scale, const NsbMat4 mtx_stack[32]) {
+                                  float pos_scale, const NsbMat4 mtx_stack[32], int init_mtx) {
     float cur_x = 0.0f, cur_y = 0.0f, cur_z = 0.0f;
     float cur_nx = 0.0f, cur_ny = 1.0f, cur_nz = 0.0f;
     float cur_u = 0.0f, cur_v = 0.0f;
     float cur_r = 0.85f, cur_g = 0.72f, cur_b = 0.58f; /* Warm default tint if no vertex colors */
-    int cur_mtx = 0;
+    int cur_mtx = init_mtx & 31;
 
     int prim_mode = -1;
     NsbmdVertex ring[4];
@@ -1098,7 +1121,8 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
     uint32_t sbc_off = rd_u32(mbase + 4u);
     uint32_t mat_off = rd_u32(mbase + 8u);
     NsbMat4 bone_stack[32];
-    evaluate_bone_matrices(mbase, mrem, sbc_off, bone_stack, out);
+    int shp_init_mtx[256];
+    evaluate_bone_matrices(mbase, mrem, sbc_off, bone_stack, shp_init_mtx, out);
 
     for (uint8_t si = 0; si < shp_dict.count; ++si) {
         uint32_t entry_off = rd_u32(shp_dict.data_entries + (size_t)si * shp_dict.entry_size);
@@ -1115,7 +1139,7 @@ bool nsbmd_load_from_memory(const uint8_t *buf, size_t size, NsbmdModel *out) {
         size_t rem_from_entry = shp_rem - (size_t)entry_off;
         if ((size_t)ofs_dl > rem_from_entry || (size_t)size_dl > rem_from_entry - (size_t)ofs_dl) continue;
 
-        parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale, bone_stack);
+        parse_gx_display_list(out, shpd + ofs_dl, size_dl, pos_scale, bone_stack, shp_init_mtx[si]);
         sm->vertex_count = out->vertex_count - sm->first_vertex;
     }
 
@@ -1165,7 +1189,7 @@ void nsbmd_compute_skin_matrices(const NsbmdModel *model, const NsbcaAnim *anim,
     }
 
     NsbMat4 anim_world[32];
-    evaluate_sbc_with_locals(model->sbc_bytes, model->sbc_size, anim_local, ncnt, anim_world);
+    evaluate_sbc_with_locals(model->sbc_bytes, model->sbc_size, anim_local, ncnt, anim_world, NULL);
 
     for (int b = 0; b < 32; ++b) {
         NsbMat4 inv_b, skin_b;
@@ -1186,27 +1210,35 @@ static void gl_perspective(float fovy_deg, float aspect, float znear, float zfar
     glMultMatrixf(m);
 }
 
-void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
-                   float aspect, float yaw_deg, float pitch_deg, float zoom,
-                   float offset_y, bool highlight_pet, bool clear_depth) {
-    nsbmd_draw_gl_animated(model, vp_x, vp_y, vp_w, vp_h, aspect, yaw_deg, pitch_deg,
-                           zoom, offset_y, 0.0f, highlight_pet, clear_depth);
+static void gl_look_at(const float eye[3], const float target[3], const float up[3]) {
+    float fx = target[0] - eye[0];
+    float fy = target[1] - eye[1];
+    float fz = target[2] - eye[2];
+    float fl = sqrtf(fx * fx + fy * fy + fz * fz);
+    if (fl > 1e-6f) { fx /= fl; fy /= fl; fz /= fl; }
+
+    float sx = fy * up[2] - fz * up[1];
+    float sy = fz * up[0] - fx * up[2];
+    float sz = fx * up[1] - fy * up[0];
+    float sl = sqrtf(sx * sx + sy * sy + sz * sz);
+    if (sl > 1e-6f) { sx /= sl; sy /= sl; sz /= sl; }
+
+    float ux = sy * fz - sz * fy;
+    float uy = sz * fx - sx * fz;
+    float uz = sx * fy - sy * fx;
+
+    float m[16] = {
+        sx,  ux, -fx, 0.0f,
+        sy,  uy, -fy, 0.0f,
+        sz,  uz, -fz, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    glMultMatrixf(m);
+    glTranslatef(-eye[0], -eye[1], -eye[2]);
 }
 
-void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
-                            float aspect, float yaw_deg, float pitch_deg, float zoom,
-                            float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
-    nsbmd_draw_gl_with_anim(model, NULL, 0.0f, vp_x, vp_y, vp_w, vp_h,
-                            aspect, yaw_deg, pitch_deg, zoom, offset_y,
-                            anim_time, highlight_pet, clear_depth);
-}
-
-void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float frame_f,
-                             int vp_x, int vp_y, int vp_w, int vp_h,
-                             float aspect, float yaw_deg, float pitch_deg, float zoom,
-                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
-    if (!model || !model->vertices || model->vertex_count < 3u || vp_w <= 0 || vp_h <= 0) return;
-
+static void nsbmd_draw_mesh_pass(NsbmdModel *model, const struct NsbcaAnim *anim, float frame_f,
+                                 float anim_time, bool highlight_pet) {
     bool use_skin = (anim != NULL && model->node_count > 0u && model->sbc_bytes != NULL);
     NsbMat4 skin[32];
     if (use_skin) {
@@ -1215,51 +1247,12 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
         for (int b = 0; b < 32; ++b) memcpy(skin[b].m, skin_raw[b], sizeof(float) * 16u);
     }
 
-    glViewport(vp_x, vp_y, vp_w, vp_h);
-    if (g_nsbmd_msaa_enabled) {
-        glEnable(GL_MULTISAMPLE);
-    } else {
-        glDisable(GL_MULTISAMPLE);
-    }
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnable(GL_ALPHA_TEST);
-    glAlphaFunc(GL_GREATER, 0.08f);
-    if (clear_depth) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(vp_x, vp_y, vp_w, vp_h);
-        glClearColor(0.93f, 0.90f, 0.83f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-    }
-
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    gl_perspective(45.0f, aspect > 0.1f ? aspect : (16.0f / 9.0f), 0.05f, 200.0f);
-
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
-
-    /* Center & normalize model using its bounding box */
-    float cx = 0.5f * (model->bbox_min[0] + model->bbox_max[0]);
-    float cy = 0.5f * (model->bbox_min[1] + model->bbox_max[1]);
     float cz = 0.5f * (model->bbox_min[2] + model->bbox_max[2]);
     float dx = model->bbox_max[0] - model->bbox_min[0];
     float dy = model->bbox_max[1] - model->bbox_min[1];
     float dz = model->bbox_max[2] - model->bbox_min[2];
     float radius = sqrtf(dx * dx + dy * dy + dz * dz) * 0.5f;
     if (radius < 1e-4f) radius = 1.0f;
-    float norm_scale = 1.0f / radius;
-
-    glTranslatef(0.0f, offset_y, -zoom);
-    glRotatef(pitch_deg, 1.0f, 0.0f, 0.0f);
-    glRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
-    glScalef(norm_scale, norm_scale, norm_scale);
-    glTranslatef(-cx, -cy, -cz);
 
     /* Simple warm directional lighting computed per vertex against normals.
      * Render opaque submeshes first (pass 0) and eye/decal submeshes second (pass 1)
@@ -1312,10 +1305,10 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
         float inv_w = tex ? (1.0f / (float)tex->width) : 1.0f;
         float inv_h = tex ? (1.0f / (float)tex->height) : 1.0f;
 
-        float wag_amp = (anim_time > 0.0f) ? (highlight_pet ? 0.05f : 0.02f) * radius : 0.0f;
+        float wag_amp = (anim_time > 0.0f && is_dog_rig) ? (highlight_pet ? 0.05f : 0.02f) * radius : 0.0f;
         float wag_spd = highlight_pet ? 14.0f : 7.0f;
         float wag_val = sinf(anim_time * wag_spd) * wag_amp;
-        float breath_val = (anim_time > 0.0f) ? (sinf(anim_time * 3.0f) * 0.010f * radius) : 0.0f;
+        float breath_val = (anim_time > 0.0f && is_dog_rig) ? (sinf(anim_time * 3.0f) * 0.010f * radius) : 0.0f;
 
         glBegin(GL_TRIANGLES);
         for (uint32_t i = sm->first_vertex; i < sm->first_vertex + sm->vertex_count; ++i) {
@@ -1338,7 +1331,7 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
                 vz = cz + dz_ear * 0.58f;
             }
 
-            if (anim_time > 0.0f) {
+            if (anim_time > 0.0f && is_dog_rig) {
                 vy += breath_val * (v->bone_idx > 0 ? 1.0f : 0.3f);
                 if (v->bone_idx >= 27) {
                     vz += wag_val;
@@ -1347,7 +1340,7 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
 
             float ndotl = nx * lx + ny * ly + nz * lz;
             if (ndotl < 0.0f) ndotl = 0.0f;
-            float shade = is_eye ? 0.95f : (0.50f + 0.50f * ndotl);
+            float shade = 0.50f + 0.50f * ndotl;
             float base_r = tex ? 1.0f : v->r;
             float base_g = tex ? 1.0f : v->g;
             float base_b = tex ? 1.0f : v->b;
@@ -1369,6 +1362,140 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     }
     }
     glDisable(GL_TEXTURE_2D);
+}
+
+void nsbmd_begin_world_pass(const NsbmdCamera *cam, float clear_r, float clear_g, float clear_b) {
+    if (!cam || cam->vp_w <= 0 || cam->vp_h <= 0) return;
+
+    glViewport(cam->vp_x, cam->vp_y, cam->vp_w, cam->vp_h);
+    if (g_nsbmd_msaa_enabled) {
+        glEnable(GL_MULTISAMPLE);
+    } else {
+        glDisable(GL_MULTISAMPLE);
+    }
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.08f);
+
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(cam->vp_x, cam->vp_y, cam->vp_w, cam->vp_h);
+    glClearColor(clear_r, clear_g, clear_b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    float fovy = (cam->fovy_deg > 1.0f) ? cam->fovy_deg : 45.0f;
+    float asp = (cam->aspect > 0.1f) ? cam->aspect : (16.0f / 9.0f);
+    float zn = (cam->znear > 1e-4f) ? cam->znear : 0.2f;
+    float zf = (cam->zfar > zn + 1.0f) ? cam->zfar : 500.0f;
+    gl_perspective(fovy, asp, zn, zf);
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    gl_look_at(cam->eye, cam->target, cam->up);
+}
+
+void nsbmd_end_world_pass(void) {
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+}
+
+void nsbmd_draw_gl_world(NsbmdModel *model, const struct NsbcaAnim *anim, float frame_f,
+                         float pos_x, float pos_y, float pos_z,
+                         float yaw_deg, float pitch_deg, float roll_deg, float scale,
+                         float anim_time, bool highlight_pet) {
+    if (!model || !model->vertices || model->vertex_count < 3u) return;
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glTranslatef(pos_x, pos_y, pos_z);
+    if (yaw_deg != 0.0f)   glRotatef(yaw_deg,   0.0f, 1.0f, 0.0f);
+    if (pitch_deg != 0.0f) glRotatef(pitch_deg, 1.0f, 0.0f, 0.0f);
+    if (roll_deg != 0.0f)  glRotatef(roll_deg,  0.0f, 0.0f, 1.0f);
+    if (scale != 1.0f)     glScalef(scale, scale, scale);
+    nsbmd_draw_mesh_pass(model, anim, frame_f, anim_time, highlight_pet);
+    glPopMatrix();
+}
+
+void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
+                   float aspect, float yaw_deg, float pitch_deg, float zoom,
+                   float offset_y, bool highlight_pet, bool clear_depth) {
+    nsbmd_draw_gl_animated(model, vp_x, vp_y, vp_w, vp_h, aspect, yaw_deg, pitch_deg,
+                           zoom, offset_y, 0.0f, highlight_pet, clear_depth);
+}
+
+void nsbmd_draw_gl_animated(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,
+                            float aspect, float yaw_deg, float pitch_deg, float zoom,
+                            float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
+    nsbmd_draw_gl_with_anim(model, NULL, 0.0f, vp_x, vp_y, vp_w, vp_h,
+                            aspect, yaw_deg, pitch_deg, zoom, offset_y,
+                            anim_time, highlight_pet, clear_depth);
+}
+
+void nsbmd_draw_gl_with_anim(NsbmdModel *model, const struct NsbcaAnim *anim, float frame_f,
+                             int vp_x, int vp_y, int vp_w, int vp_h,
+                             float aspect, float yaw_deg, float pitch_deg, float zoom,
+                             float offset_y, float anim_time, bool highlight_pet, bool clear_depth) {
+    if (!model || !model->vertices || model->vertex_count < 3u || vp_w <= 0 || vp_h <= 0) return;
+
+    glViewport(vp_x, vp_y, vp_w, vp_h);
+    if (g_nsbmd_msaa_enabled) {
+        glEnable(GL_MULTISAMPLE);
+    } else {
+        glDisable(GL_MULTISAMPLE);
+    }
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.08f);
+    if (clear_depth) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(vp_x, vp_y, vp_w, vp_h);
+        glClearColor(0.93f, 0.90f, 0.83f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+    }
+
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    gl_perspective(45.0f, aspect > 0.1f ? aspect : (16.0f / 9.0f), 0.05f, 200.0f);
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+
+    /* Center & normalize model using its bounding box */
+    float cx = 0.5f * (model->bbox_min[0] + model->bbox_max[0]);
+    float cy = 0.5f * (model->bbox_min[1] + model->bbox_max[1]);
+    float cz = 0.5f * (model->bbox_min[2] + model->bbox_max[2]);
+    float dx = model->bbox_max[0] - model->bbox_min[0];
+    float dy = model->bbox_max[1] - model->bbox_min[1];
+    float dz = model->bbox_max[2] - model->bbox_min[2];
+    float radius = sqrtf(dx * dx + dy * dy + dz * dz) * 0.5f;
+    if (radius < 1e-4f) radius = 1.0f;
+    float norm_scale = 1.0f / radius;
+
+    glTranslatef(0.0f, offset_y, -zoom);
+    glRotatef(pitch_deg, 1.0f, 0.0f, 0.0f);
+    glRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    glScalef(norm_scale, norm_scale, norm_scale);
+    glTranslatef(-cx, -cy, -cz);
+
+    nsbmd_draw_mesh_pass(model, anim, frame_f, anim_time, highlight_pet);
 
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();

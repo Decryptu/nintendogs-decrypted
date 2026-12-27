@@ -96,6 +96,27 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const struct NsbcaAnim *anim, fl
                              float aspect, float yaw_deg, float pitch_deg, float zoom,
                              float offset_y, float anim_time, bool highlight_pet, bool clear_depth);
 
+/* Shared world-space 3D camera for rendering environments, dogs, and props at true relative scale. */
+typedef struct NsbmdCamera {
+    int vp_x, vp_y, vp_w, vp_h;
+    float aspect;
+    float fovy_deg;
+    float znear, zfar;
+    float eye[3];
+    float target[3];
+    float up[3];
+} NsbmdCamera;
+
+/* Begin/end a shared 3D world-space pass (single projection + lookAt + shared depth buffer). */
+void nsbmd_begin_world_pass(const NsbmdCamera *cam, float clear_r, float clear_g, float clear_b);
+void nsbmd_end_world_pass(void);
+
+/* Draw a model in true world coordinates (no per-model radius normalization, no depth clear). */
+void nsbmd_draw_gl_world(NsbmdModel *model, const struct NsbcaAnim *anim, float frame_f,
+                         float pos_x, float pos_y, float pos_z,
+                         float yaw_deg, float pitch_deg, float roll_deg, float scale,
+                         float anim_time, bool highlight_pet);
+
 #ifdef __cplusplus
 }
 #endif

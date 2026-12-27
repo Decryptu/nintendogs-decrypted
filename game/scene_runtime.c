@@ -370,6 +370,17 @@ void scene_runtime_shutdown(SceneRuntime *rt) {
     rt->acce_model_loaded = false;
 }
 
+static float model_extent(const NsbmdModel *m) {
+    if (!m) return 1.0f;
+    float dx = m->bbox_max[0] - m->bbox_min[0];
+    float dy = m->bbox_max[1] - m->bbox_min[1];
+    float dz = m->bbox_max[2] - m->bbox_min[2];
+    float e = dx;
+    if (dy > e) e = dy;
+    if (dz > e) e = dz;
+    return (e > 1e-4f) ? e : 1.0f;
+}
+
 void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layout,
                                 int window_h, float aspect) {
     bool is_3d_scene = (rt->scene == SCENE_HOME_ROOM || rt->scene == SCENE_KENNEL_ADOPT ||
@@ -392,67 +403,128 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     if (active_anim) {
         nsbca_sample_root(active_anim, anim_frame, &anim_y, &anim_z);
     }
-    float bob = anim_y + rt->pet_sparkle * 0.08f;
-    float yaw = render_cam_yaw + render_dog_yaw + sinf(render_time * 0.6f) * 6.0f;
 
+    /* Compute real-world puppy height in DS units so camera, floor & props match true proportions. */
+    float dog_h = rt->dog_model.bbox_max[1] - rt->dog_model.bbox_min[1];
+    if (dog_h < 0.5f) dog_h = 2.5f;
+    float dog_floor_offset = -rt->dog_model.bbox_min[1];
+    float dog_cx = 0.5f * (rt->dog_model.bbox_min[0] + rt->dog_model.bbox_max[0]);
+    float dog_cz = 0.5f * (rt->dog_model.bbox_min[2] + rt->dog_model.bbox_max[2]);
+
+    /* Shared world-space camera orbiting the puppy on the room/park floor. */
+    float cam_rad = render_cam_yaw * 3.14159265f / 180.0f;
+    float cam_dist = dog_h * 3.35f;
+    float cam_h = dog_h * 1.25f;
+    NsbmdCamera cam;
+    cam.vp_x = r->x;
+    cam.vp_y = gl_y;
+    cam.vp_w = r->w;
+    cam.vp_h = r->h;
+    cam.aspect = aspect;
+    cam.fovy_deg = 42.0f;
+    cam.znear = 0.2f;
+    cam.zfar = 600.0f;
+    cam.target[0] = 0.0f;
+    cam.target[1] = dog_h * 0.58f;
+    cam.target[2] = 0.0f;
+    cam.eye[0] = sinf(cam_rad) * cam_dist;
+    cam.eye[1] = cam_h;
+    cam.eye[2] = cosf(cam_rad) * cam_dist;
+    cam.up[0] = 0.0f;
+    cam.up[1] = 1.0f;
+    cam.up[2] = 0.0f;
+
+    bool outdoor = (rt->scene == SCENE_WALK_MAP || rt->scene == SCENE_CONTEST_ARENA);
+    nsbmd_begin_world_pass(&cam,
+                           outdoor ? 0.68f : 0.90f,
+                           outdoor ? 0.85f : 0.87f,
+                           outdoor ? 0.98f : 0.81f);
+
+    /* 1. Render environment (Home Room / Park / Kennel / Bath / Contest) at TRUE 1:1 world scale! */
     if (rt->room_model_loaded) {
-        /* Place camera inside the 3D room/park so walls & floor surround the puppy */
-        float env_zoom = (rt->scene == SCENE_WALK_MAP) ? 0.95f :
-                         (rt->scene == SCENE_HOME_ROOM || rt->scene == SCENE_SHOP) ? 0.56f : 0.72f;
-        nsbmd_draw_gl(&rt->room_model, r->x, gl_y, r->w, r->h,
-                      aspect, yaw * 0.25f, 12.0f, env_zoom, 0.04f, false, true);
-        /* Clear depth buffer ONLY so the puppy always stands cleanly in front of room walls */
-        glClear(GL_DEPTH_BUFFER_BIT);
-    }
-    if (active_anim) {
-        nsbmd_draw_gl_with_anim(&rt->dog_model, active_anim, anim_frame,
-                                r->x, gl_y, r->w, r->h,
-                                aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
-                                render_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
-    } else {
-        nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
-                               aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
-                               render_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+        float env_cx = 0.5f * (rt->room_model.bbox_min[0] + rt->room_model.bbox_max[0]);
+        float env_cz = 0.5f * (rt->room_model.bbox_min[2] + rt->room_model.bbox_max[2]);
+        /* Keep floor at y=0 (most DS fields sit at y=0, shift horizontally so puppy is in the center) */
+        nsbmd_draw_gl_world(&rt->room_model, NULL, 0.0f,
+                            -env_cx, 0.0f, -env_cz,
+                            0.0f, 0.0f, 0.0f, 1.0f,
+                            0.0f, false);
     }
 
-    /* Render companion puppies in the Home Room with their own distinct 3D breed models */
+    /* 2. Render main puppy standing on the floor in the exact same depth buffer & world space. */
+    float dog_yaw = render_dog_yaw + sinf(render_time * 0.6f) * 6.0f;
+    float bob = (anim_y + rt->pet_sparkle * 0.08f) * (dog_h * 0.25f);
+    nsbmd_draw_gl_world(&rt->dog_model, active_anim, anim_frame,
+                        -dog_cx, dog_floor_offset + bob, -dog_cz,
+                        dog_yaw, 0.0f, 0.0f, 1.0f,
+                        render_time, rt->pet_sparkle > 0.1f);
+
+    /* 3. Render companion puppies in the Home Room standing beside the main puppy. */
     if (rt->scene == SCENE_HOME_ROOM) {
         int extra_slot = 0;
         for (int i = 0; i < GAME_MAX_HOME_DOGS; ++i) {
             if (!rt->gs.dogs[i].active || i == rt->gs.selected_dog) continue;
             NsbmdModel *cm = rt->companion_loaded[i] ? &rt->companion_models[i] : &rt->dog_model;
-            float side_yaw = yaw + ((extra_slot == 0) ? -35.0f : 35.0f);
-            float side_zoom = (extra_slot == 0) ? 3.2f : 3.6f;
-            nsbmd_draw_gl_animated(cm, r->x, gl_y, r->w, r->h,
-                                   aspect, side_yaw, 14.0f, side_zoom, -0.22f + bob * 0.5f,
-                                   rt->anim_time + (float)(extra_slot + 1) * 1.1f, false, false);
+            float side_x = (extra_slot == 0) ? (-dog_h * 1.25f) : (dog_h * 1.25f);
+            float side_z = -dog_h * 0.75f;
+            float side_yaw = dog_yaw + ((extra_slot == 0) ? 25.0f : -25.0f);
+            float c_floor = -cm->bbox_min[1];
+            nsbmd_draw_gl_world(cm, NULL, 0.0f,
+                                side_x, c_floor, side_z,
+                                side_yaw, 0.0f, 0.0f, 1.0f,
+                                rt->anim_time + (float)(extra_slot + 1) * 1.1f, false);
             extra_slot++;
         }
     }
+
+    /* 4. Accessories scaled proportionally to the puppy's head. */
     if (rt->acce_model_loaded && rt->current_acce_idx > 0) {
-        float acc_y = (rt->current_acce_idx == 4) ? (-0.05f + bob) : (0.36f + bob);
-        nsbmd_draw_gl(&rt->acce_model, r->x, gl_y, r->w, r->h,
-                      aspect, yaw, 12.0f, 3.6f, acc_y, false, false);
+        float acc_scale = (dog_h * 0.34f) / model_extent(&rt->acce_model);
+        float acc_y = (rt->current_acce_idx == 4) ? (dog_h * 0.52f) : (dog_h * 0.92f);
+        nsbmd_draw_gl_world(&rt->acce_model, NULL, 0.0f,
+                            0.0f, acc_y + bob, dog_h * 0.22f,
+                            dog_yaw, 0.0f, 0.0f, acc_scale,
+                            0.0f, false);
     }
 
+    /* 5. Thrown Tennis Ball / Flying Disc at real toy proportions bouncing in front of the puppy. */
     if (rt->toy_model_loaded && rt->toy_throw_timer > 0.0f) {
         float phase = (2.5f - rt->toy_throw_timer) / 2.5f;
-        float arc_y = fabsf(sinf(phase * 3.14159265f * 3.0f)) * 0.55f * (1.0f - phase * 0.5f);
+        float bounce_h = fabsf(sinf(phase * 3.14159265f * 3.0f)) * dog_h * 0.85f * (1.0f - phase * 0.45f);
         float spin = phase * 720.0f;
-        NsbmdModel *prop = (rt->scene == SCENE_CONTEST_ARENA && rt->disc_model_loaded)
-                               ? &rt->disc_model : &rt->toy_model;
-        nsbmd_draw_gl(prop, r->x, gl_y, r->w, r->h,
-                      aspect, spin, 20.0f, 3.8f, -0.35f + arc_y, false, false);
+        bool is_disc = (rt->scene == SCENE_CONTEST_ARENA && rt->disc_model_loaded);
+        NsbmdModel *prop = is_disc ? &rt->disc_model : &rt->toy_model;
+        float target_sz = is_disc ? (dog_h * 0.38f) : (dog_h * 0.18f);
+        float prop_scale = target_sz / model_extent(prop);
+        float prop_x = sinf(phase * 3.14159265f) * dog_h * 0.65f;
+        float prop_z = dog_h * (0.95f - phase * 0.40f);
+        float prop_y = target_sz * 0.5f + bounce_h;
+        nsbmd_draw_gl_world(prop, NULL, 0.0f,
+                            prop_x, prop_y, prop_z,
+                            spin, is_disc ? 10.0f : spin * 0.5f, 0.0f, prop_scale,
+                            0.0f, false);
     }
+
+    /* 6. Contest Trophy showcase beside the puppy. */
     if (rt->trophy_model_loaded && rt->trophy_showcase_timer > 0.0f) {
-        nsbmd_draw_gl(&rt->trophy_model, r->x, gl_y, r->w, r->h,
-                      aspect, rt->anim_time * 120.0f, 15.0f, 3.0f, 0.25f, true, false);
+        float tr_scale = (dog_h * 0.55f) / model_extent(&rt->trophy_model);
+        nsbmd_draw_gl_world(&rt->trophy_model, NULL, 0.0f,
+                            dog_h * 0.75f, dog_h * 0.15f, dog_h * 0.35f,
+                            rt->anim_time * 120.0f, 0.0f, 0.0f, tr_scale,
+                            0.0f, true);
     }
+
+    /* 7. Bath Sponge scrubbing over the puppy's back. */
     if (rt->scene == SCENE_BATH_ROOM && rt->sponge_model_loaded && rt->pet_sparkle > 0.05f) {
-        float sx = sinf(rt->anim_time * 12.0f) * 0.2f;
-        nsbmd_draw_gl(&rt->sponge_model, r->x, gl_y, r->w, r->h,
-                      aspect, rt->anim_time * 90.0f, 10.0f, 2.2f, 0.15f + sx, false, false);
+        float sp_scale = (dog_h * 0.24f) / model_extent(&rt->sponge_model);
+        float sx = sinf(rt->anim_time * 12.0f) * dog_h * 0.25f;
+        nsbmd_draw_gl_world(&rt->sponge_model, NULL, 0.0f,
+                            sx, dog_h * 0.78f, dog_h * 0.15f,
+                            rt->anim_time * 90.0f, 0.0f, 0.0f, sp_scale,
+                            0.0f, false);
     }
+
+    nsbmd_end_world_pass();
 }
 
 static void play_retail_sfx(const SceneRuntime *rt, int slot, float fallback_hz) {
