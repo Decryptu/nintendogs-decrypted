@@ -40,7 +40,12 @@ bool ap_bridge_connect_live(ApBridgeHandle *h, const char *host, uint16_t port,
     return true;
 }
 
-void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *ud), void *ud) {
+void ap_bridge_disconnect(ApBridgeHandle *h) {
+    if (!h) return;
+    h->client.disconnect();
+}
+
+void ap_bridge_poll(ApBridgeHandle *h, ApToastCallback on_toast, void *ud) {
     if (!h) return;
     std::string incoming;
     while (h->client.poll_live_packet(incoming)) {
@@ -48,10 +53,12 @@ void ap_bridge_poll(ApBridgeHandle *h, void (*on_toast)(const char *text, void *
     }
     nintendogs::ap::ToastNotification toast;
     while (h->client.pop_toast(toast)) {
-        std::string combined = toast.title + " - " + toast.detail;
-        std::printf("[AP] %s\n", combined.c_str());
+        std::printf("[AP] %s - %s\n", toast.title.c_str(), toast.detail.c_str());
         std::fflush(stdout);
-        if (on_toast) on_toast(combined.c_str(), ud);
+        if (on_toast) {
+            on_toast(toast.title.c_str(), toast.detail.c_str(),
+                     static_cast<ApToastKind>(toast.kind), ud);
+        }
     }
 }
 
@@ -69,19 +76,25 @@ void ap_bridge_get_hud_status(const ApBridgeHandle *h, ApHudStatus *out) {
     if (!out) return;
     out->active = false;
     out->is_solo = false;
+    out->connecting = false;
     out->disc_permits = 0;
     out->agility_permits = 0;
     out->obedience_permits = 0;
+    out->has_flying_disc = false;
+    out->trick_books = 0;
     out->checked_locations = 0;
     out->goal_done = false;
     if (!h) return;
     auto st = h->client.state();
     out->active = (st == nintendogs::ap::ConnectionState::Connected ||
                    st == nintendogs::ap::ConnectionState::SoloOffline);
+    out->connecting = (st == nintendogs::ap::ConnectionState::Connecting);
     out->is_solo = (st == nintendogs::ap::ConnectionState::SoloOffline);
     out->disc_permits = h->client.permit_count(GAME_CONTEST_DISC);
     out->agility_permits = h->client.permit_count(GAME_CONTEST_AGILITY);
     out->obedience_permits = h->client.permit_count(GAME_CONTEST_OBEDIENCE);
+    out->has_flying_disc = h->client.has_flying_disc();
+    out->trick_books = h->client.trick_book_count();
     out->checked_locations = static_cast<uint32_t>(h->client.checked_location_count());
     out->goal_done = h->client.is_goal_completed();
 }

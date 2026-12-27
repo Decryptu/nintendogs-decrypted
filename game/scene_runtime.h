@@ -95,16 +95,35 @@ typedef struct SceneRuntime {
     int ap_panel_cursor;
     char ap_host_input[48];
     char ap_slot_input[24];
+    char ap_password_input[32];
     char ap_chat_input[48];
     bool ap_solo_request;
     bool ap_connect_request;
+    bool ap_disconnect_request;
     bool ap_chat_request;
-    char ap_log[4][96];
+    char ap_log[8][96];
+    uint8_t ap_log_kind[8];
     int ap_log_count;
 
     int16_t *rom_sfx_pcm[4];
     uint32_t rom_sfx_samples[4];
     uint32_t rom_sfx_rate[4];
+
+    /* Stacked color-coded Archipelago / system toast queue */
+    struct {
+        char title[80];
+        char detail[80];
+        uint8_t kind;
+        float timer;
+    } toast_feed[4];
+    int toast_feed_count;
+    struct {
+        char title[80];
+        char detail[80];
+        uint8_t kind;
+    } toast_queue[16];
+    int toast_queue_count;
+    int toast_overflow_count;
 
     char toast_text[96];
     float toast_timer;
@@ -112,9 +131,12 @@ typedef struct SceneRuntime {
     /* Optional Archipelago HUD summary (populated by AP builds) */
     bool ap_hud_active;
     bool ap_hud_solo;
+    bool ap_hud_connecting;
     int ap_disc_permits;
     int ap_agility_permits;
     int ap_obedience_permits;
+    bool ap_has_flying_disc;
+    int ap_trick_books;
     uint32_t ap_checked_locations;
     bool ap_goal_done;
 } SceneRuntime;
@@ -123,8 +145,10 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted);
 void scene_runtime_shutdown(SceneRuntime *rt);
 void scene_runtime_switch(SceneRuntime *rt, InteractiveScene next_scene);
 void scene_runtime_show_toast(SceneRuntime *rt, const char *msg);
-void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
+void scene_runtime_show_ap_toast(SceneRuntime *rt, const char *title, const char *detail, uint8_t kind);
+void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo, bool connecting,
                               int disc_p, int agility_p, int obedience_p,
+                              bool has_disc, int trick_books,
                               uint32_t checks, bool goal_done);
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec);

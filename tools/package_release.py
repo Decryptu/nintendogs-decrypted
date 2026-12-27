@@ -49,6 +49,19 @@ def build_client_zip(build_dir: Path, zip_name: str) -> Path | None:
     return out_path
 
 
+def build_poptracker_zip() -> Path | None:
+    src_dir = ROOT / "tracker"
+    if not src_dir.exists():
+        return None
+    DIST.mkdir(parents=True, exist_ok=True)
+    out_path = DIST / "nintendogs-poptracker.zip"
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(src_dir.rglob("*")):
+            if p.is_file():
+                zf.write(p, p.relative_to(src_dir))
+    return out_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Package clean release artifacts.")
     parser.add_argument(
@@ -66,6 +79,9 @@ def main() -> None:
     if not args.no_apworld:
         apw = build_apworld()
         print(f"Created {apw.relative_to(ROOT)} ({apw.stat().st_size} bytes)")
+        pt = build_poptracker_zip()
+        if pt:
+            print(f"Created {pt.relative_to(ROOT)} ({pt.stat().st_size} bytes)")
     for bdir, name in [
         (ROOT / "build", f"nintendogs-decrypted-vanilla-{args.platform}.zip"),
         (ROOT / "build-ap", f"nintendogs-decrypted-ap-{args.platform}.zip"),

@@ -108,8 +108,8 @@ static void host_mic_callback(const int16_t *mono_samples, size_t sample_count, 
 }
 
 #ifdef NINTENDOGS_AP
-static void ap_toast_cb(const char *text, void *ud) {
-    scene_runtime_show_toast((SceneRuntime *)ud, text);
+static void ap_toast_cb(const char *title, const char *detail, ApToastKind kind, void *ud) {
+    scene_runtime_show_ap_toast((SceneRuntime *)ud, title, detail, (uint8_t)kind);
 }
 #endif
 
@@ -149,7 +149,7 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         ctx->runtime.ap_solo_request = false;
         if (!ctx->ap) ctx->ap = ap_bridge_create(&ctx->runtime.gs);
         if (ctx->ap && ap_bridge_start_solo(ctx->ap, (uint64_t)(now & 0xFFFFFFULL))) {
-            scene_runtime_show_toast(&ctx->runtime, "AP PLAY SOLO STARTED!");
+            scene_runtime_show_ap_toast(&ctx->runtime, "Play Solo Started", "Offline seed active", AP_TOAST_INFO);
         }
     }
     if (ctx->runtime.ap_connect_request) {
@@ -168,17 +168,26 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
             snprintf(host, sizeof(host), "%s", ctx->runtime.ap_host_input);
         }
         bool use_tls = (strcmp(host, "localhost") != 0 && strcmp(host, "127.0.0.1") != 0);
-        bool ok = ctx->ap && ap_bridge_connect_live(ctx->ap, host, port,
-                                                    ctx->runtime.ap_slot_input, "", use_tls);
-        scene_runtime_show_toast(&ctx->runtime, ok ? "CONNECTED TO AP SERVER!" : "AP CONNECT FAILED!");
+        if (ctx->ap) {
+            ap_bridge_connect_live(ctx->ap, host, port,
+                                   ctx->runtime.ap_slot_input,
+                                   ctx->runtime.ap_password_input, use_tls);
+        }
+    }
+    if (ctx->runtime.ap_disconnect_request) {
+        ctx->runtime.ap_disconnect_request = false;
+        if (ctx->ap) {
+            ap_bridge_disconnect(ctx->ap);
+            scene_runtime_show_ap_toast(&ctx->runtime, "Archipelago Disconnected", "Offline mode", AP_TOAST_INFO);
+        }
     }
     if (ctx->runtime.ap_chat_request) {
         ctx->runtime.ap_chat_request = false;
         if (ctx->ap) {
             ap_bridge_send_chat(ctx->ap, ctx->runtime.ap_chat_input);
-            scene_runtime_show_toast(&ctx->runtime, ctx->runtime.ap_chat_input);
+            scene_runtime_show_ap_toast(&ctx->runtime, "Sent Chat", ctx->runtime.ap_chat_input, AP_TOAST_CHAT);
         } else {
-            scene_runtime_show_toast(&ctx->runtime, "CONNECT OR START SOLO FIRST!");
+            scene_runtime_show_ap_toast(&ctx->runtime, "Not Connected", "Connect or start Play Solo first", AP_TOAST_ERROR);
         }
     }
     if (ctx->ap) {
@@ -189,17 +198,20 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
         ap_bridge_poll(ctx->ap, ap_toast_cb, &ctx->runtime);
         ApHudStatus ahs;
         ap_bridge_get_hud_status(ctx->ap, &ahs);
-        scene_runtime_set_ap_hud(&ctx->runtime, ahs.active, ahs.is_solo,
+        scene_runtime_set_ap_hud(&ctx->runtime, ahs.active, ahs.is_solo, ahs.connecting,
                                  ahs.disc_permits, ahs.agility_permits,
-                                 ahs.obedience_permits, ahs.checked_locations,
+                                 ahs.obedience_permits, ahs.has_flying_disc,
+                                 ahs.trick_books, ahs.checked_locations,
                                  ahs.goal_done);
     }
 #else
-    if (ctx->runtime.ap_solo_request || ctx->runtime.ap_connect_request || ctx->runtime.ap_chat_request) {
+    if (ctx->runtime.ap_solo_request || ctx->runtime.ap_connect_request ||
+        ctx->runtime.ap_disconnect_request || ctx->runtime.ap_chat_request) {
         ctx->runtime.ap_solo_request = false;
         ctx->runtime.ap_connect_request = false;
+        ctx->runtime.ap_disconnect_request = false;
         ctx->runtime.ap_chat_request = false;
-        scene_runtime_show_toast(&ctx->runtime, "BUILD WITH -DNINTENDOGS_AP=ON FOR AP!");
+        scene_runtime_show_ap_toast(&ctx->runtime, "AP Not Enabled", "Build with -DNINTENDOGS_AP=ON", 9u);
     }
 #endif
 

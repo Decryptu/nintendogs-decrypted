@@ -1,6 +1,6 @@
 import random
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .items import ITEM_TABLE, ItemKind
 from .locations import LOCATION_TABLE
@@ -9,6 +9,15 @@ from .rules import can_reach_location, is_goal_reached
 
 GAME_NAME = "Nintendogs"
 
+SUPPORTED_EDITIONS = (
+    "dachshund",
+    "chihuahua",
+    "labrador",
+    "shiba",
+    "dalmatian",
+    "best_friends",
+)
+
 
 @dataclass
 class GeneratedSeed:
@@ -16,6 +25,26 @@ class GeneratedSeed:
     options: NintendogsOptions
     placement: Dict[str, str]
     spheres: List[List[str]]
+
+
+def options_from_slot_data(slot_data: Dict[str, Any]) -> NintendogsOptions:
+    raw_goal = str(slot_data.get("goal", GoalOption.CHAMPIONSHIP_SWEEP.value))
+    try:
+        goal = GoalOption(raw_goal)
+    except ValueError:
+        goal = GoalOption.CHAMPIONSHIP_SWEEP
+    edition = str(slot_data.get("edition", "dachshund"))
+    if edition not in SUPPORTED_EDITIONS:
+        edition = "dachshund"
+    return NintendogsOptions(
+        goal=goal,
+        required_trophies=int(slot_data.get("required_trophies", 10)),
+        trainer_points_goal=int(slot_data.get("trainer_points_goal", 14000)),
+        include_walk_boxes=bool(slot_data.get("include_walk_boxes", True)),
+        include_trick_mastery=bool(slot_data.get("include_trick_mastery", True)),
+        trap_chance=int(slot_data.get("trap_chance", 10)),
+        edition=edition,
+    )
 
 
 def build_active_locations(options: NintendogsOptions) -> List[str]:
@@ -99,10 +128,74 @@ def generate_solo_seed(seed: int, options: Optional[NintendogsOptions] = None) -
 # Optional Archipelago AutoWorld hook when loaded inside an Archipelago installation.
 try:
     from BaseClasses import Item, ItemClassification, Location, Region  # type: ignore
+    from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range  # type: ignore
     from worlds.AutoWorld import WebWorld, World  # type: ignore
+
+    class Goal(Choice):
+        """Completion goal for Nintendogs."""
+        display_name = "Completion Goal"
+        option_championship_sweep = 0
+        option_trainer_points = 1
+        option_trophy_hunt = 2
+        default = 0
+
+    class RequiredTrophies(Range):
+        """Number of Gold Contest Trophies required when goal is Trophy Hunt."""
+        display_name = "Required Trophies"
+        range_start = 3
+        range_end = 15
+        default = 10
+
+    class TrainerPointsGoal(Range):
+        """Trainer Points target required when goal is Trainer Points."""
+        display_name = "Trainer Points Goal"
+        range_start = 2000
+        range_end = 20000
+        default = 14000
+
+    class IncludeWalkBoxes(DefaultOnToggle):
+        """Include the 15 Neighborhood Walk Present Box checks."""
+        display_name = "Include Walk Presents"
+
+    class IncludeTrickMastery(DefaultOnToggle):
+        """Include the 10 Trick Mastery checks."""
+        display_name = "Include Trick Mastery"
+
+    class TrapChance(Range):
+        """Percentage of filler items replaced with Mud Puddle or Flea Traps."""
+        display_name = "Trap Chance"
+        range_start = 0
+        range_end = 50
+        default = 10
+
+    class Edition(Choice):
+        """Nintendogs DS edition label recorded in slot_data."""
+        display_name = "Nintendogs Edition"
+        option_dachshund = 0
+        option_chihuahua = 1
+        option_labrador = 2
+        option_shiba = 3
+        option_dalmatian = 4
+        option_best_friends = 5
+        default = 0
+
+    @dataclass
+    class NintendogsApOptions(PerGameCommonOptions):
+        goal: Goal
+        required_trophies: RequiredTrophies
+        trainer_points_goal: TrainerPointsGoal
+        include_walk_boxes: IncludeWalkBoxes
+        include_trick_mastery: IncludeTrickMastery
+        trap_chance: TrapChance
+        edition: Edition
 
     class NintendogsWeb(WebWorld):
         theme = "grass"
+        option_groups = [
+            OptionGroup("Goal", [Goal, RequiredTrophies, TrainerPointsGoal]),
+            OptionGroup("Checks & Pool", [IncludeWalkBoxes, IncludeTrickMastery, TrapChance]),
+            OptionGroup("Edition", [Edition]),
+        ]
 
     class NintendogsItem(Item):
         game = GAME_NAME
@@ -113,11 +206,47 @@ try:
     class NintendogsWorld(World):
         game = GAME_NAME
         web = NintendogsWeb()
+        options_dataclass = NintendogsApOptions
+        options: NintendogsApOptions
         item_name_to_id = {name: data.code for name, data in ITEM_TABLE.items()}
         location_name_to_id = {name: data.code for name, data in LOCATION_TABLE.items()}
 
+        # Universal Tracker support: allows tracking without requiring the player's YAML
+        ut_can_gen_without_yaml = True
+
         def _get_nintendogs_options(self) -> NintendogsOptions:
-            return NintendogsOptions()
+            # Support Universal Tracker slot_data overrides during passthrough generation
+            ut_slot = getattr(self, "_ut_slot_data", None)
+            if isinstance(ut_slot, dict):
+                return options_from_slot_data(ut_slot)
+            opts = getattr(self, "options", None)
+            if opts is None:
+                return NintendogsOptions()
+            goal_map = {
+                0: GoalOption.CHAMPIONSHIP_SWEEP,
+                1: GoalOption.TRAINER_POINTS,
+                2: GoalOption.TROPHY_HUNT,
+            }
+            ed_idx = int(getattr(opts, "edition", 0))
+            ed = SUPPORTED_EDITIONS[ed_idx] if 0 <= ed_idx < len(SUPPORTED_EDITIONS) else "dachshund"
+            return NintendogsOptions(
+                goal=goal_map.get(int(getattr(opts, "goal", 0)), GoalOption.CHAMPIONSHIP_SWEEP),
+                required_trophies=int(getattr(opts, "required_trophies", 10)),
+                trainer_points_goal=int(getattr(opts, "trainer_points_goal", 14000)),
+                include_walk_boxes=bool(getattr(opts, "include_walk_boxes", True)),
+                include_trick_mastery=bool(getattr(opts, "include_trick_mastery", True)),
+                trap_chance=int(getattr(opts, "trap_chance", 10)),
+                edition=ed,
+            )
+
+        def generate_early(self) -> None:
+            re_gen = getattr(self.multiworld, "re_gen_passthrough", None)
+            if isinstance(re_gen, dict) and GAME_NAME in re_gen:
+                self._ut_slot_data = re_gen[GAME_NAME]
+
+        @staticmethod
+        def interpret_slot_data(slot_data: Dict[str, Any]) -> Dict[str, Any]:
+            return dict(slot_data) if isinstance(slot_data, dict) else {}
 
         def create_item(self, name: str) -> Item:
             data = ITEM_TABLE[name]
@@ -155,12 +284,15 @@ try:
                 opts, {n: state.count(n, self.player) for n in ITEM_TABLE}
             )
 
-        def fill_slot_data(self) -> Dict[str, object]:
+        def fill_slot_data(self) -> Dict[str, Any]:
             opts = self._get_nintendogs_options()
             return {
                 "goal": opts.goal.value,
                 "required_trophies": opts.required_trophies,
                 "trainer_points_goal": opts.trainer_points_goal,
+                "include_walk_boxes": opts.include_walk_boxes,
+                "include_trick_mastery": opts.include_trick_mastery,
+                "trap_chance": opts.trap_chance,
                 "edition": opts.edition,
             }
 except ImportError:

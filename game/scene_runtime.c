@@ -469,30 +469,123 @@ static void play_retail_sfx(const SceneRuntime *rt, int slot, float fallback_hz)
     }
 }
 
+static void ap_toast_colors(uint8_t kind, float *bg_r, float *bg_g, float *bg_b,
+                            float *ac_r, float *ac_g, float *ac_b) {
+    switch (kind) {
+    case 1: /* Progression: Gold/Lavender */
+        *bg_r = 0.14f; *bg_g = 0.10f; *bg_b = 0.22f;
+        *ac_r = 0.96f; *ac_g = 0.80f; *ac_b = 0.28f;
+        break;
+    case 2: /* Useful: Sky Blue */
+        *bg_r = 0.08f; *bg_g = 0.14f; *bg_b = 0.24f;
+        *ac_r = 0.32f; *ac_g = 0.78f; *ac_b = 0.98f;
+        break;
+    case 3: /* Filler: Soft Mint */
+        *bg_r = 0.09f; *bg_g = 0.16f; *bg_b = 0.16f;
+        *ac_r = 0.65f; *ac_g = 0.95f; *ac_b = 0.82f;
+        break;
+    case 4: /* Trap: Crimson */
+        *bg_r = 0.24f; *bg_g = 0.07f; *bg_b = 0.09f;
+        *ac_r = 0.98f; *ac_g = 0.38f; *ac_b = 0.38f;
+        break;
+    case 5: /* Sent Check: Emerald */
+        *bg_r = 0.07f; *bg_g = 0.20f; *bg_b = 0.14f;
+        *ac_r = 0.30f; *ac_g = 0.90f; *ac_b = 0.55f;
+        break;
+    case 6: /* Hint: Amber */
+        *bg_r = 0.20f; *bg_g = 0.15f; *bg_b = 0.06f;
+        *ac_r = 0.98f; *ac_g = 0.75f; *ac_b = 0.20f;
+        break;
+    case 7: /* Goal: Bright Gold */
+        *bg_r = 0.22f; *bg_g = 0.18f; *bg_b = 0.04f;
+        *ac_r = 1.00f; *ac_g = 0.90f; *ac_b = 0.30f;
+        break;
+    case 8: /* Chat: Soft Cyan */
+        *bg_r = 0.07f; *bg_g = 0.16f; *bg_b = 0.22f;
+        *ac_r = 0.45f; *ac_g = 0.92f; *ac_b = 0.98f;
+        break;
+    case 9: /* Error: Coral Red */
+        *bg_r = 0.26f; *bg_g = 0.07f; *bg_b = 0.10f;
+        *ac_r = 1.00f; *ac_g = 0.44f; *ac_b = 0.52f;
+        break;
+    default: /* Info */
+        *bg_r = 0.08f; *bg_g = 0.18f; *bg_b = 0.18f;
+        *ac_r = 0.40f; *ac_g = 0.88f; *ac_b = 0.76f;
+        break;
+    }
+}
+
+static void push_ap_log_line(SceneRuntime *rt, const char *line, uint8_t kind) {
+    if (!rt || !line) return;
+    if (rt->ap_log_count < 8) {
+        snprintf(rt->ap_log[rt->ap_log_count], 96, "%s", line);
+        rt->ap_log_kind[rt->ap_log_count] = kind;
+        rt->ap_log_count++;
+    } else {
+        for (int i = 0; i < 7; ++i) {
+            memcpy(rt->ap_log[i], rt->ap_log[i + 1], 96);
+            rt->ap_log_kind[i] = rt->ap_log_kind[i + 1];
+        }
+        snprintf(rt->ap_log[7], 96, "%s", line);
+        rt->ap_log_kind[7] = kind;
+    }
+}
+
+void scene_runtime_show_ap_toast(SceneRuntime *rt, const char *title, const char *detail, uint8_t kind) {
+    if (!rt || !title) return;
+    char combined[96];
+    if (detail && detail[0] != '\0') {
+        snprintf(combined, sizeof(combined), "%s - %s", title, detail);
+    } else {
+        snprintf(combined, sizeof(combined), "%s", title);
+    }
+    strncpy(rt->toast_text, combined, sizeof(rt->toast_text) - 1);
+    rt->toast_text[sizeof(rt->toast_text) - 1] = '\0';
+    rt->toast_timer = 4.5f;
+    push_ap_log_line(rt, combined, kind);
+
+    if (rt->toast_feed_count < 4) {
+        int idx = rt->toast_feed_count++;
+        snprintf(rt->toast_feed[idx].title, sizeof(rt->toast_feed[idx].title), "%s", title);
+        snprintf(rt->toast_feed[idx].detail, sizeof(rt->toast_feed[idx].detail), "%s", detail ? detail : "");
+        rt->toast_feed[idx].kind = kind;
+        rt->toast_feed[idx].timer = 4.5f;
+    } else if (rt->toast_queue_count < 16) {
+        int idx = rt->toast_queue_count++;
+        snprintf(rt->toast_queue[idx].title, sizeof(rt->toast_queue[idx].title), "%s", title);
+        snprintf(rt->toast_queue[idx].detail, sizeof(rt->toast_queue[idx].detail), "%s", detail ? detail : "");
+        rt->toast_queue[idx].kind = kind;
+    } else {
+        rt->toast_overflow_count++;
+    }
+
+    if (kind == 1 || kind == 7) play_ui_chime(880.0f);
+    else if (kind == 4 || kind == 9) play_ui_chime(440.0f);
+    else if (kind == 5 || kind == 6) play_ui_chime(740.0f);
+    else play_ui_chime(587.33f);
+}
+
 void scene_runtime_show_toast(SceneRuntime *rt, const char *msg) {
     if (!rt || !msg) return;
     strncpy(rt->toast_text, msg, sizeof(rt->toast_text) - 1);
     rt->toast_text[sizeof(rt->toast_text) - 1] = '\0';
     rt->toast_timer = 3.0f;
-    if (rt->ap_log_count < 4) {
-        snprintf(rt->ap_log[rt->ap_log_count++], 96, "%s", msg);
-    } else {
-        for (int i = 0; i < 3; ++i) {
-            memcpy(rt->ap_log[i], rt->ap_log[i + 1], 96);
-        }
-        snprintf(rt->ap_log[3], 96, "%s", msg);
-    }
+    push_ap_log_line(rt, msg, 0);
 }
 
-void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo,
+void scene_runtime_set_ap_hud(SceneRuntime *rt, bool active, bool is_solo, bool connecting,
                               int disc_p, int agility_p, int obedience_p,
+                              bool has_disc, int trick_books,
                               uint32_t checks, bool goal_done) {
     if (!rt) return;
     rt->ap_hud_active = active;
     rt->ap_hud_solo = is_solo;
+    rt->ap_hud_connecting = connecting;
     rt->ap_disc_permits = disc_p;
     rt->ap_agility_permits = agility_p;
     rt->ap_obedience_permits = obedience_p;
+    rt->ap_has_flying_disc = has_disc;
+    rt->ap_trick_books = trick_books;
     rt->ap_checked_locations = checks;
     rt->ap_goal_done = goal_done;
 }
@@ -501,9 +594,9 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
     if (!rt || window_w <= 0 || window_h <= 0) return;
 
     /* Pure retail UI during gameplay: only draw PC/AP system overlays when explicitly toggled
-     * via F1 / Tab / Shift (or when an Archipelago multiworld toast is active). */
-    bool show_ap_toast = (rt->ap_hud_active && rt->toast_timer > 0.0f && rt->toast_text[0] != '\0');
-    if (!rt->options_open && !rt->ap_panel_open && !show_ap_toast) {
+     * via F1 / Tab / Shift, or when Archipelago multiworld notifications are active. */
+    bool show_ap_toasts = (rt->toast_feed_count > 0);
+    if (!rt->options_open && !rt->ap_panel_open && !show_ap_toasts) {
         return;
     }
 
@@ -549,39 +642,80 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
     /* In-Game Archipelago Multiworld Connect / Play Solo / Chat Panel */
     if (rt->ap_panel_open) {
-        float aw = 520.0f, ah = 330.0f;
+        float aw = 580.0f, ah = 468.0f;
         float ax = ((float)window_w - aw) * 0.5f;
         float ay = ((float)window_h - ah) * 0.5f;
         hud_draw_rect(ax, ay, aw, ah, 0.06f, 0.05f, 0.12f, 0.95f);
-        hud_draw_text(ax + 16.0f, ay + 14.0f, 1.8f, "ARCHIPELAGO MULTIWORLD & CHAT", 0.72f, 0.88f, 1.0f, 1.0f);
+        hud_draw_text(ax + 16.0f, ay + 12.0f, 1.8f, "ARCHIPELAGO MULTIWORLD & CHAT", 0.72f, 0.88f, 1.0f, 1.0f);
 
-        char ap_rows[5][80];
+        /* Status & Inventory summary bar */
+        const char *st_label = rt->ap_hud_solo ? "PLAY SOLO"
+                             : (rt->ap_hud_active ? "CONNECTED"
+                             : (rt->ap_hud_connecting ? "CONNECTING..." : "OFFLINE"));
+        char status_line[96];
+        snprintf(status_line, sizeof(status_line),
+                 "[%s] CHECKS:%u/52  DISC:%d/4 AGIL:%d/4 OBED:%d/4  FD:%s TB:%d/2%s",
+                 st_label, rt->ap_checked_locations,
+                 rt->ap_disc_permits, rt->ap_agility_permits, rt->ap_obedience_permits,
+                 rt->ap_has_flying_disc ? "Y" : "N", rt->ap_trick_books,
+                 rt->ap_goal_done ? " [GOAL!]" : "");
+        hud_draw_rect(ax + 10.0f, ay + 36.0f, aw - 20.0f, 22.0f, 0.11f, 0.13f, 0.22f, 0.95f);
+        hud_draw_text(ax + 16.0f, ay + 42.0f, 1.15f, status_line,
+                      rt->ap_hud_active ? 0.55f : 0.78f,
+                      rt->ap_hud_active ? 0.96f : 0.80f,
+                      rt->ap_hud_active ? 0.72f : 0.88f, 1.0f);
+
+        char pw_mask[34];
+        size_t pw_len = strlen(rt->ap_password_input);
+        if (pw_len > 32) pw_len = 32;
+        memset(pw_mask, '*', pw_len);
+        pw_mask[pw_len] = '\0';
+
+        char ap_rows[7][88];
         snprintf(ap_rows[0], sizeof(ap_rows[0]), "1. START PLAY SOLO (OFFLINE SEED)");
         snprintf(ap_rows[1], sizeof(ap_rows[1]), "2. HOST: %s%s", rt->ap_host_input, rt->ap_panel_cursor == 1 ? "_" : "");
         snprintf(ap_rows[2], sizeof(ap_rows[2]), "3. SLOT: %s%s", rt->ap_slot_input, rt->ap_panel_cursor == 2 ? "_" : "");
-        snprintf(ap_rows[3], sizeof(ap_rows[3]), "4. CONNECT LIVE SERVER");
-        snprintf(ap_rows[4], sizeof(ap_rows[4]), "5. SEND CHAT/HINT: %s%s", rt->ap_chat_input, rt->ap_panel_cursor == 4 ? "_" : "");
+        snprintf(ap_rows[3], sizeof(ap_rows[3]), "4. PASS: %s%s", pw_len ? pw_mask : "(NONE)", rt->ap_panel_cursor == 3 ? "_" : "");
+        snprintf(ap_rows[4], sizeof(ap_rows[4]), "5. CONNECT LIVE SERVER");
+        snprintf(ap_rows[5], sizeof(ap_rows[5]), "6. SEND CHAT/HINT: %s%s", rt->ap_chat_input, rt->ap_panel_cursor == 5 ? "_" : "");
+        snprintf(ap_rows[6], sizeof(ap_rows[6]), "7. DISCONNECT");
 
-        for (int i = 0; i < 5; ++i) {
-            float ry = ay + 46.0f + (float)i * 29.0f;
+        for (int i = 0; i < 7; ++i) {
+            float ry = ay + 66.0f + (float)i * 26.0f;
             if (i == rt->ap_panel_cursor) {
-                hud_draw_rect(ax + 10.0f, ry - 4.0f, aw - 20.0f, 24.0f, 0.24f, 0.22f, 0.48f, 0.92f);
+                hud_draw_rect(ax + 10.0f, ry - 3.0f, aw - 20.0f, 22.0f, 0.24f, 0.22f, 0.48f, 0.92f);
             }
-            hud_draw_text(ax + 18.0f, ry + 2.0f, 1.45f, ap_rows[i], 0.96f, 0.98f, 1.0f, 1.0f);
+            hud_draw_text(ax + 18.0f, ry + 2.0f, 1.35f, ap_rows[i], 0.96f, 0.98f, 1.0f, 1.0f);
         }
 
-        hud_draw_text(ax + 16.0f, ay + 198.0f, 1.4f, "RECENT LOG (UP/DOWN SELECT, TYPE TO EDIT, X=CLOSE):", 0.65f, 0.82f, 0.95f, 1.0f);
-        for (int i = 0; i < rt->ap_log_count && i < 4; ++i) {
-            hud_draw_text(ax + 18.0f, ay + 220.0f + (float)i * 24.0f, 1.35f, rt->ap_log[i], 0.88f, 0.92f, 0.96f, 1.0f);
+        hud_draw_text(ax + 16.0f, ay + 254.0f, 1.25f, "ACTIVITY LOG (UP/DOWN SELECT, TYPE TO EDIT, X=CLOSE):", 0.65f, 0.82f, 0.95f, 1.0f);
+        for (int i = 0; i < rt->ap_log_count && i < 8; ++i) {
+            float bg_r, bg_g, bg_b, ac_r, ac_g, ac_b;
+            ap_toast_colors(rt->ap_log_kind[i], &bg_r, &bg_g, &bg_b, &ac_r, &ac_g, &ac_b);
+            hud_draw_text(ax + 18.0f, ay + 276.0f + (float)i * 22.0f, 1.2f, rt->ap_log[i], ac_r, ac_g, ac_b, 1.0f);
         }
     }
 
-    /* Top-center Archipelago toast notification (only shown when AP is active) */
-    if (show_ap_toast) {
-        float tw = 440.0f;
+    /* Stacked color-coded Archipelago toast feed (top-right / top-center) */
+    if (show_ap_toasts) {
+        float tw = 460.0f;
         float tx = ((float)window_w - tw) * 0.5f;
-        hud_draw_rect(tx, 14.0f, tw, 34.0f, 0.10f, 0.28f, 0.24f, 0.92f);
-        hud_draw_text(tx + 14.0f, 24.0f, 1.7f, rt->toast_text, 0.98f, 1.0f, 0.98f, 1.0f);
+        float ty = 14.0f;
+        for (int i = 0; i < rt->toast_feed_count && i < 4; ++i) {
+            float alpha = (rt->toast_feed[i].timer < 0.6f) ? (rt->toast_feed[i].timer / 0.6f) : 1.0f;
+            if (alpha < 0.0f) alpha = 0.0f;
+            float bg_r, bg_g, bg_b, ac_r, ac_g, ac_b;
+            ap_toast_colors(rt->toast_feed[i].kind, &bg_r, &bg_g, &bg_b, &ac_r, &ac_g, &ac_b);
+            bool has_detail = (rt->toast_feed[i].detail[0] != '\0');
+            float th = has_detail ? 44.0f : 30.0f;
+            hud_draw_rect(tx, ty, tw, th, bg_r, bg_g, bg_b, 0.92f * alpha);
+            hud_draw_rect(tx, ty, 6.0f, th, ac_r, ac_g, ac_b, 1.0f * alpha);
+            hud_draw_text(tx + 14.0f, ty + 7.0f, 1.45f, rt->toast_feed[i].title, ac_r, ac_g, ac_b, alpha);
+            if (has_detail) {
+                hud_draw_text(tx + 14.0f, ty + 25.0f, 1.2f, rt->toast_feed[i].detail, 0.92f, 0.95f, 0.98f, 0.95f * alpha);
+            }
+            ty += th + 6.0f;
+        }
     }
 
     hud_end_gl();
@@ -604,6 +738,39 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     if (rt->toast_timer > 0.0f) {
         rt->toast_timer -= dt_sec;
         if (rt->toast_timer < 0.0f) rt->toast_timer = 0.0f;
+    }
+    /* Advance stacked AP toast feed and drain queued notifications */
+    for (int i = 0; i < rt->toast_feed_count; ) {
+        rt->toast_feed[i].timer -= dt_sec;
+        if (rt->toast_feed[i].timer <= 0.0f) {
+            for (int j = i; j + 1 < rt->toast_feed_count; ++j) {
+                rt->toast_feed[j] = rt->toast_feed[j + 1];
+            }
+            rt->toast_feed_count--;
+        } else {
+            ++i;
+        }
+    }
+    while (rt->toast_feed_count < 4 && rt->toast_queue_count > 0) {
+        int dst = rt->toast_feed_count++;
+        snprintf(rt->toast_feed[dst].title, sizeof(rt->toast_feed[dst].title), "%s", rt->toast_queue[0].title);
+        snprintf(rt->toast_feed[dst].detail, sizeof(rt->toast_feed[dst].detail), "%s", rt->toast_queue[0].detail);
+        rt->toast_feed[dst].kind = rt->toast_queue[0].kind;
+        rt->toast_feed[dst].timer = 4.5f;
+        for (int j = 0; j + 1 < rt->toast_queue_count; ++j) {
+            rt->toast_queue[j] = rt->toast_queue[j + 1];
+        }
+        rt->toast_queue_count--;
+    }
+    if (rt->toast_feed_count < 4 && rt->toast_queue_count == 0 && rt->toast_overflow_count > 0) {
+        int dst = rt->toast_feed_count++;
+        snprintf(rt->toast_feed[dst].title, sizeof(rt->toast_feed[dst].title),
+                 "+%d MORE AP NOTIFICATIONS", rt->toast_overflow_count);
+        snprintf(rt->toast_feed[dst].detail, sizeof(rt->toast_feed[dst].detail),
+                 "OPEN F1 -> ARCHIPELAGO LOG TO VIEW");
+        rt->toast_feed[dst].kind = 0;
+        rt->toast_feed[dst].timer = 4.0f;
+        rt->toast_overflow_count = 0;
     }
     if (rt->toy_throw_timer > 0.0f) {
         rt->toy_throw_timer -= dt_sec;
@@ -639,7 +806,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
         size_t edit_cap = 0;
         if (rt->ap_panel_cursor == 1) { edit_buf = rt->ap_host_input; edit_cap = sizeof(rt->ap_host_input); }
         else if (rt->ap_panel_cursor == 2) { edit_buf = rt->ap_slot_input; edit_cap = sizeof(rt->ap_slot_input); }
-        else if (rt->ap_panel_cursor == 4) { edit_buf = rt->ap_chat_input; edit_cap = sizeof(rt->ap_chat_input); }
+        else if (rt->ap_panel_cursor == 3) { edit_buf = rt->ap_password_input; edit_cap = sizeof(rt->ap_password_input); }
+        else if (rt->ap_panel_cursor == 5) { edit_buf = rt->ap_chat_input; edit_cap = sizeof(rt->ap_chat_input); }
 
         if (edit_buf) {
             if (in->text_backspace) {
@@ -655,27 +823,30 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             }
         }
         if (pressed & PLATFORM_KEY_UP) {
-            rt->ap_panel_cursor = (rt->ap_panel_cursor + 4) % 5;
+            rt->ap_panel_cursor = (rt->ap_panel_cursor + 6) % 7;
         } else if (pressed & PLATFORM_KEY_DOWN) {
-            rt->ap_panel_cursor = (rt->ap_panel_cursor + 1) % 5;
+            rt->ap_panel_cursor = (rt->ap_panel_cursor + 1) % 7;
         } else if ((pressed & PLATFORM_KEY_B) && !edit_buf) {
             rt->ap_panel_open = false;
         } else if (touch_click || in->text_enter || (pressed & PLATFORM_KEY_START)) {
-            if (touch_click && in->touch_y >= 54u && in->touch_y <= 124u) {
-                int r = (int)((in->touch_y - 54u) / 14u);
-                if (r >= 0 && r < 5) rt->ap_panel_cursor = r;
-            } else if (touch_click && (in->touch_y < 40u || in->touch_y > 165u)) {
+            if (touch_click && in->touch_y >= 40u && in->touch_y <= 130u) {
+                int r = (int)((in->touch_y - 40u) / 13u);
+                if (r >= 0 && r < 7) rt->ap_panel_cursor = r;
+            } else if (touch_click && (in->touch_y < 24u || in->touch_y > 176u)) {
                 rt->ap_panel_open = false;
                 return;
             }
             if (rt->ap_panel_cursor == 0) {
                 rt->ap_solo_request = true;
                 rt->ap_panel_open = false;
-            } else if (rt->ap_panel_cursor == 3) {
+            } else if (rt->ap_panel_cursor == 4) {
                 rt->ap_connect_request = true;
                 rt->ap_panel_open = false;
-            } else if (rt->ap_panel_cursor == 4) {
+            } else if (rt->ap_panel_cursor == 5) {
                 rt->ap_chat_request = true;
+            } else if (rt->ap_panel_cursor == 6) {
+                rt->ap_disconnect_request = true;
+                rt->ap_panel_open = false;
             }
         }
         return;

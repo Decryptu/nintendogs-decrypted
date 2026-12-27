@@ -21,7 +21,7 @@
       <a class="nd-brand" href="#setup" data-jump="setup">
         <img class="nd-pug" src="icon.svg" alt="Nintendogs Pug icon" width="32" height="32" />
         <span class="nd-brand-title">nintendogs <em>decrypted</em></span>
-        <span class="nd-ver" id="latestVersionTag">v0.2.0</span>
+        <span class="nd-ver" id="latestVersionTag">v0.3.0</span>
       </a>
       <div class="nd-status">
         <span class="nd-stat" id="activeEditionBadge">ADGE · Dachshund &amp; Friends</span>
@@ -222,18 +222,96 @@
       </div>
     </section>
 
-    <!-- PANE 3: WALK MAP / TRACKER (fresh green header + live logic) -->
+    <!-- PANE 3: WALK MAP / LIVE TRACKER (fresh green header + interactive SVG map + live AP session) -->
     <section class="nd-screen" id="pane-tracker" role="tabpanel" hidden>
       <div class="nd-header nd-header-walk">
-        <span class="nd-header-sub">Exact nintendogs.apworld reachability logic · Click items &amp; checks</span>
-        <h2>Walk Map · Tracker</h2>
+        <span class="nd-header-sub">Live Archipelago session tracker · Interactive Nintendogs Walk Map · Spoiler log support</span>
+        <h2>Walk Map · Live Tracker</h2>
       </div>
       <div class="nd-body">
+        <!-- Live Archipelago Session Connection + Spoiler Upload Bar -->
+        <div class="nd-panel nd-mb">
+          <div class="nd-panel-bar nd-panel-bar-actions">
+            <span>Live Archipelago Session &amp; Spoiler Log</span>
+            <span class="nd-live-pill is-idle" id="liveStatusPill">Manual Mode</span>
+          </div>
+          <div class="nd-panel-body">
+            <form class="nd-live-form" id="liveConnectForm" autocomplete="off">
+              <input id="liveAddress" type="text" placeholder="archipelago.gg:38281" aria-label="Room address" />
+              <input id="liveSlot" type="text" placeholder="Slot Name" aria-label="Slot name" />
+              <input id="livePassword" type="password" placeholder="Password (optional)" aria-label="Room password" />
+              <button type="submit" class="nd-primary-btn" id="liveConnectBtn">Connect Live</button>
+              <button type="button" class="nd-flat-btn" id="liveDisconnectBtn" hidden>Disconnect</button>
+            </form>
+            <div class="nd-live-subrow">
+              <span class="nd-muted" id="liveStatusText">Connect read-only to your Archipelago room to auto-track checks, items, hints &amp; rewards — or click manually below.</span>
+              <div class="nd-spoiler-controls">
+                <label class="nd-flat-btn nd-file-btn">
+                  Load Spoiler.txt
+                  <input id="spoilerFileInput" type="file" accept=".txt,text/plain" hidden />
+                </label>
+                <select id="spoilerPlayerSelect" hidden aria-label="Spoiler player"></select>
+                <label class="nd-chk nd-spoiler-reveal" id="spoilerRevealWrap" hidden>
+                  <input id="spoilerRevealToggle" type="checkbox" /> Reveal unfound
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="nd-goal-strip" id="goalBanner">
           <span id="goalBannerText">Goal: Championship Sweep</span>
           <div class="nd-goal-right">
             <div class="nd-bar"><div class="nd-bar-fill" id="goalProgressFill"></div></div>
             <span id="trackerStats">0 checked · 19 open</span>
+          </div>
+        </div>
+
+        <!-- Interactive Nintendogs Neighborhood & Walk Map (SVG) -->
+        <div class="nd-panel nd-mb">
+          <div class="nd-panel-bar nd-panel-bar-actions">
+            <span>Neighborhood Walk &amp; Venues Map <small id="mapActiveRegionLabel">(All Regions)</small></span>
+            <div class="nd-map-legend">
+              <span class="nd-leg"><i class="leg-dot leg-open"></i>Open</span>
+              <span class="nd-leg"><i class="leg-dot leg-hint"></i>Hinted</span>
+              <span class="nd-leg"><i class="leg-dot leg-done"></i>Done</span>
+              <span class="nd-leg"><i class="leg-dot leg-lock"></i>Locked</span>
+              <button type="button" class="nd-flat-btn" id="mapResetRegionBtn" hidden>Show All Regions</button>
+            </div>
+          </div>
+          <div class="nd-map-wrap">
+            <svg id="neighborhoodMap" class="nd-map-svg" viewBox="0 0 860 390" role="img" aria-label="Interactive Nintendogs Neighborhood Walk Map">
+              <!-- Soft DS Walk Map grass & park backdrop -->
+              <rect x="0" y="0" width="860" height="390" fill="#e6f5dc" />
+              <rect x="20" y="18" width="820" height="354" rx="14" fill="#d5ecc6" stroke="#a6cf8d" stroke-width="2" />
+              <!-- Park Pond & Trees -->
+              <ellipse cx="645" cy="200" rx="74" ry="42" fill="#a8ddf0" stroke="#74b9d4" stroke-width="2" />
+              <ellipse cx="635" cy="193" rx="44" ry="18" fill="#c7ecfa" opacity="0.7" />
+              <!-- Neighborhood Walk Trail Loop (connects Home, Shop, Park & 15 ? Present Boxes) -->
+              <path d="M 155 195 C 155 88, 305 68, 430 74 C 570 80, 745 78, 760 175 C 774 268, 690 330, 520 326 C 350 322, 155 316, 155 195 Z"
+                    fill="none" stroke="#f7f1d5" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M 155 195 C 155 88, 305 68, 430 74 C 570 80, 745 78, 760 175 C 774 268, 690 330, 520 326 C 350 322, 155 316, 155 195 Z"
+                    fill="none" stroke="#d9cea1" stroke-width="2" stroke-dasharray="7 6" />
+              <!-- Connecting side paths to Contest Venues & Shop -->
+              <path d="M 155 195 L 92 195 M 430 74 L 430 160 M 325 318 L 325 235 M 530 326 L 530 245"
+                    fill="none" stroke="#f7f1d5" stroke-width="14" stroke-linecap="round" />
+
+              <!-- Dynamic Region Landmarks & 15 Walk Present ? Nodes rendered by app.js -->
+              <g id="mapLandmarksLayer"></g>
+              <g id="mapWalkNodesLayer"></g>
+            </svg>
+            <div class="nd-map-tooltip" id="mapTooltip" hidden></div>
+          </div>
+        </div>
+
+        <!-- Live Hints Drawer (shown when connected and hints exist) -->
+        <div class="nd-panel nd-mb" id="liveHintsPanel" hidden>
+          <div class="nd-panel-bar nd-panel-bar-actions">
+            <span>Active Archipelago Hints</span>
+            <span id="liveHintsCount">0 hints</span>
+          </div>
+          <div class="nd-panel-body">
+            <ul class="nd-hints-list" id="liveHintsList"></ul>
           </div>
         </div>
 
@@ -250,11 +328,15 @@
               <button type="button" class="nd-item-btn ib-gold" data-item="flying_disc"><span>Flying Disc</span><strong id="cnt-flying_disc">No</strong></button>
               <button type="button" class="nd-item-btn ib-gray" data-item="trick_book"><span>Trick Books</span><strong><span id="cnt-trick_book">0</span>/2</strong></button>
             </div>
-            <div class="nd-filter-row" role="group" aria-label="Filter locations">
-              <button type="button" class="nd-seg is-active" data-filter="all">All (52)</button>
-              <button type="button" class="nd-seg" data-filter="reachable">Open</button>
-              <button type="button" class="nd-seg" data-filter="checked">Done</button>
-              <button type="button" class="nd-seg" data-filter="locked">Locked</button>
+            <div class="nd-filter-toolbar">
+              <div class="nd-filter-row" role="group" aria-label="Filter locations">
+                <button type="button" class="nd-seg is-active" data-filter="all">All</button>
+                <button type="button" class="nd-seg" data-filter="reachable">Open</button>
+                <button type="button" class="nd-seg" data-filter="hinted">Hinted</button>
+                <button type="button" class="nd-seg" data-filter="checked">Done</button>
+                <button type="button" class="nd-seg" data-filter="locked">Locked</button>
+              </div>
+              <input id="trackerSearch" class="nd-search-input" type="search" placeholder="Filter checks, items, players…" aria-label="Filter locations" />
             </div>
           </div>
         </div>
@@ -309,7 +391,7 @@
     <!-- PANE 5: SHOPPING / DOWNLOAD (map_00.png cyan Shopping header + sharp architectural tiles) -->
     <section class="nd-screen" id="pane-download" role="tabpanel" hidden>
       <div class="nd-header nd-header-shop">
-        <span class="nd-header-sub">Clean builds without Nintendo assets · <span id="dlVersionHeading">v0.2.0</span></span>
+        <span class="nd-header-sub">Clean builds without Nintendo assets · <span id="dlVersionHeading">v0.3.0</span></span>
         <h2>Shopping · Download</h2>
       </div>
       <div class="nd-body">
@@ -381,6 +463,7 @@ ctest --test-dir build-ap --output-on-failure</code></pre>
     </div>
   </footer>
 
+  <script src="tracker.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

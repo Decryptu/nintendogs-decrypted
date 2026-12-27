@@ -1,0 +1,52 @@
+[
+  {
+    "name": "Progressive Disc Permit",
+    "type": "consumable",
+    "max_quantity": 4,
+    "increment": 1,
+    "decrement": 1,
+    "initial_quantity": 0,
+    "codes": "disc_permit"
+  },
+  {
+    "name": "Progressive Agility Permit",
+    "type": "consumable",
+    "max_quantity": 4,
+    "increment": 1,
+    "decrement": 1,
+    "initial_quantity": 0,
+    "codes": "agility_permit"
+  },
+  {
+    "name": "Progressive Obedience Permit",
+    "type": "consumable",
+    "max_quantity": 4,
+    "increment": 1,
+    "decrement": 1,
+    "initial_quantity": 0,
+    "codes": "obedience_permit"
+  },
+  {
+    "name": "Flying Disc",
+    "type": "toggle",
+    "codes": "flying_disc"
+  },
+  {
+    "name": "Trick Book",
+    "type": "consumable",
+    "max_quantity": 2,
+    "increment": 1,
+    "decrement": 1,
+    "initial_quantity": 0,
+    "codes": "trick_book"
+  },
+  {
+    "name": "Breed Unlock",
+    "type": "consumable",
+    "max_quantity": 14,
+    "increment": 1,
+    "decrement": 1,
+    "initial_quantity": 0,
+    "codes": "breed_unlock"
+  }
+]

@@ -1,0 +1,25 @@
+{
+  "item_grid": {
+    "type": "itemgrid",
+    "item_margin": "4,4",
+    "h_alignment": "center",
+    "rows": [
+      ["disc_permit", "agility_permit", "obedience_permit"],
+      ["flying_disc", "trick_book", "breed_unlock"]
+    ]
+  },
+  "tracker_default": {
+    "type": "container",
+    "background": "#223026",
+    "content": {
+      "type": "dock",
+      "dropshadow": true,
+      "content": [
+        {
+          "type": "layout",
+          "key": "item_grid"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,84 @@
+[
+  {
+    "name": "Disc Park",
+    "children": [
+      { "name": "Disc Beginner Gold", "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Disc Open Gold", "access_rules": ["$can_disc|1"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Disc Expert Gold", "access_rules": ["$can_disc|2"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Disc Master Gold", "access_rules": ["$can_disc|3"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Disc Championship Gold", "access_rules": ["$can_disc|4"], "sections": [{ "name": "Gold Trophy" }] }
+    ]
+  },
+  {
+    "name": "Agility Arena",
+    "children": [
+      { "name": "Agility Beginner Gold", "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Agility Open Gold", "access_rules": ["$can_agility|1"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Agility Expert Gold", "access_rules": ["$can_agility|2"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Agility Master Gold", "access_rules": ["$can_agility|3"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Agility Championship Gold", "access_rules": ["$can_agility|4"], "sections": [{ "name": "Gold Trophy" }] }
+    ]
+  },
+  {
+    "name": "Obedience Theater",
+    "children": [
+      { "name": "Obedience Beginner Gold", "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Obedience Open Gold", "access_rules": ["$can_obedience|1"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Obedience Expert Gold", "access_rules": ["$can_obedience|2"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Obedience Master Gold", "access_rules": ["$can_obedience|3"], "sections": [{ "name": "Gold Trophy" }] },
+      { "name": "Obedience Championship Gold", "access_rules": ["$can_obedience|4"], "sections": [{ "name": "Gold Trophy" }] }
+    ]
+  },
+  {
+    "name": "Neighborhood Walk",
+    "children": [
+      { "name": "Walk Present #1", "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #2", "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #3", "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #4", "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #5", "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #6", "access_rules": ["$can_walk|1"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #7", "access_rules": ["$can_walk|1"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #8", "access_rules": ["$can_walk|1"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #9", "access_rules": ["$can_walk|1"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #10", "access_rules": ["$can_walk|1"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #11", "access_rules": ["$can_walk|2"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #12", "access_rules": ["$can_walk|2"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #13", "access_rules": ["$can_walk|2"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #14", "access_rules": ["$can_walk|2"], "sections": [{ "name": "Present Box" }] },
+      { "name": "Walk Present #15", "access_rules": ["$can_walk|2"], "sections": [{ "name": "Present Box" }] }
+    ]
+  },
+  {
+    "name": "Home",
+    "children": [
+      { "name": "Master Trick: Call Dog", "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Sit", "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Shake", "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Lie Down", "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Roll Over", "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Spin", "access_rules": ["$has_trick_book"], "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Jump", "access_rules": ["$has_trick_book"], "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Speak", "access_rules": ["$has_trick_book"], "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Play Dead", "access_rules": ["$has_trick_book"], "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Master Trick: Beg", "access_rules": ["$has_trick_book"], "sections": [{ "name": "Trick Mastery" }] },
+      { "name": "Trainer Points: 1000", "sections": [{ "name": "Milestone" }] },
+      { "name": "Trainer Points: 2000", "sections": [{ "name": "Milestone" }] },
+      { "name": "Trainer Points: 4000", "access_rules": ["$has_permits|2"], "sections": [{ "name": "Milestone" }] },
+      { "name": "Trainer Points: 8000", "access_rules": ["$has_permits|4"], "sections": [{ "name": "Milestone" }] },
+      { "name": "Trainer Points: 14000", "access_rules": ["$has_permits|6"], "sections": [{ "name": "Milestone" }] },
+      { "name": "Trainer Points: 20000", "access_rules": ["$has_permits|9"], "sections": [{ "name": "Milestone" }] }
+    ]
+  },
+  {
+    "name": "Supplies Shop",
+    "children": [
+      { "name": "First Toy Purchase", "sections": [{ "name": "Milestone" }] },
+      { "name": "First Accessory Purchase", "sections": [{ "name": "Milestone" }] },
+      { "name": "First Record Purchase", "sections": [{ "name": "Milestone" }] },
+      { "name": "Gourmet Food Restock", "sections": [{ "name": "Milestone" }] },
+      { "name": "First Interior Renovation", "sections": [{ "name": "Milestone" }] },
+      { "name": "VIP Kennel Member", "sections": [{ "name": "Milestone" }] }
+    ]
+  }
+]
