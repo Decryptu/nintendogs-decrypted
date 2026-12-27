@@ -73,7 +73,9 @@ static bool save_gl_framebuffer_bmp(const char *path, int w, int h) {
 }
 
 static void print_usage(const char *argv0) {
-    printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>] [--list-fs <dir>] [--layout stacked|side|pip]\n", argv0);
+    printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>] [--list-fs <dir>]\n"
+           "          [--layout stacked|side|pip] [--upscaler none|mmpx|xbr|gdapt]\n"
+           "          [--fps 30|60|120|144|240|0] [--scale 1..8]\n", argv0);
 }
 
 typedef struct HostLoopCtx {
@@ -123,10 +125,17 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
     double dt = (ctx->last_time_us > 0) ? ((double)(now - ctx->last_time_us) / 1000000.0) : (1.0 / 60.0);
     ctx->last_time_us = now;
     pc_pacer_advance(&ctx->pacer, dt);
+    ctx->runtime.interp_alpha = ctx->pacer.interp_alpha;
 
     PlatformInputState in;
     platform_app_get_input(ctx->app, &in);
     scene_runtime_update(&ctx->runtime, &in, &ctx->pc_cfg, (float)dt);
+    if (ctx->runtime.pc_options_dirty) {
+        ctx->runtime.pc_options_dirty = false;
+        pc_options_apply(&ctx->pc_cfg, ctx->width, ctx->height);
+        platform_app_set_layout(ctx->app, ctx->pc_cfg.compositor.layout);
+        platform_app_set_vsync(ctx->app, ctx->pc_cfg.vsync);
+    }
     if (ctx->runtime.bgm_mute_dirty) {
         sseq_player_set_muted(&g_bgm_player, ctx->runtime.bgm_muted);
         ctx->runtime.bgm_mute_dirty = false;
@@ -234,11 +243,9 @@ static BOOL host_frame_callback(const GameEngineStats *stats, void *userdata) {
             }
         }
         platform_app_present(ctx->app);
-        uint64_t target_us = ctx->pc_cfg.target_fps >= 60 ? 16667ULL : 33333ULL;
-        uint64_t elapsed_us = platform_time_us() - now;
-        if (elapsed_us < target_us) {
-            uint32_t rem_ms = (uint32_t)((target_us - elapsed_us) / 1000ULL);
-            if (rem_ms > 0u) platform_sleep_ms(rem_ms);
+        uint64_t budget_us = pc_options_frame_budget_us(ctx->pc_cfg.target_fps);
+        if (budget_us > 0ULL) {
+            platform_sleep_until_us(now + budget_us);
         }
     }
     return TRUE;
@@ -304,6 +311,22 @@ int main(int argc, char **argv) {
             if (strcmp(lay, "stacked") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_STACKED;
             else if (strcmp(lay, "side") == 0) pc_cfg.compositor.layout = PLATFORM_LAYOUT_SIDE_BY_SIDE;
             else pc_cfg.compositor.layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
+        } else if (strcmp(argv[i], "--upscaler") == 0 && i + 1 < argc) {
+            const char *up = argv[++i];
+            DsUpscalerMode mode = DS_UPSCALE_MMPX_2X;
+            if (strcmp(up, "none") == 0 || strcmp(up, "1x") == 0) mode = DS_UPSCALE_NONE;
+            else if (strcmp(up, "xbr") == 0) mode = DS_UPSCALE_XBR_2X;
+            else if (strcmp(up, "gdapt") == 0) mode = DS_UPSCALE_GDAPT_MMPX_2X;
+            else mode = DS_UPSCALE_MMPX_2X;
+            pc_cfg.compositor.upscaler = mode;
+            pc_cfg.tex_upscaler = mode;
+        } else if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+            pc_cfg.target_fps = pc_options_sanitize_fps((int)strtol(argv[++i], NULL, 10));
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            int sc = (int)strtol(argv[++i], NULL, 10);
+            if (sc < 1) sc = 1;
+            if (sc > 8) sc = 8;
+            pc_cfg.internal_res_scale = sc;
 #ifdef NINTENDOGS_AP
         } else if (strcmp(argv[i], "--ap-solo") == 0) {
             ap_solo = true;
@@ -386,6 +409,7 @@ int main(int argc, char **argv) {
                bgm_ok ? "OK" : "N/A", g_bgm_player.instruments_loaded);
     }
     pc_options_apply(&pc_cfg, cfg.width, cfg.height);
+    platform_app_set_vsync(app, pc_cfg.vsync);
 
     HostLoopCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -450,6 +474,7 @@ int main(int argc, char **argv) {
     if (ctx.ap) ap_bridge_destroy(ctx.ap);
 #endif
     scene_runtime_shutdown(&ctx.runtime);
+    ds_compositor_shutdown_gl();
     platform_app_mic_stop(app);
     platform_app_audio_stop(app);
     sseq_player_shutdown(&g_bgm_player);

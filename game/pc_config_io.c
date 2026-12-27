@@ -34,9 +34,9 @@ bool pc_prefs_load_ini(const char *path, PcRuntimePrefs *prefs) {
         if (strcmp(k, "aspect_mode") == 0) {
             if (iv >= 0 && iv <= 3) prefs->enh.aspect_mode = (PcAspectMode)iv;
         } else if (strcmp(k, "target_fps") == 0) {
-            prefs->enh.target_fps = (iv <= 30) ? 30 : 60;
+            prefs->enh.target_fps = pc_options_sanitize_fps((int)iv);
         } else if (strcmp(k, "internal_res_scale") == 0) {
-            if (iv >= 1 && iv <= 4) prefs->enh.internal_res_scale = (int)iv;
+            if (iv >= 1 && iv <= 8) prefs->enh.internal_res_scale = (int)iv;
         } else if (strcmp(k, "hud_keep_4_3_safe_zone") == 0) {
             prefs->enh.hud_keep_4_3_safe_zone = (iv != 0);
         } else if (strcmp(k, "layout") == 0) {
@@ -45,6 +45,16 @@ bool pc_prefs_load_ini(const char *path, PcRuntimePrefs *prefs) {
             if (iv >= 0 && iv <= 3) prefs->enh.compositor.pip_corner = (DsPipCorner)iv;
         } else if (strcmp(k, "filter") == 0) {
             prefs->enh.compositor.filter = (iv == 0) ? DS_FILTER_NEAREST : DS_FILTER_LINEAR;
+        } else if (strcmp(k, "upscaler") == 0) {
+            if (iv >= 0 && iv < DS_UPSCALE_MODE_COUNT) prefs->enh.compositor.upscaler = (DsUpscalerMode)iv;
+        } else if (strcmp(k, "tex_upscaler") == 0) {
+            if (iv >= 0 && iv < DS_UPSCALE_MODE_COUNT) prefs->enh.tex_upscaler = (DsUpscalerMode)iv;
+        } else if (strcmp(k, "anti_aliasing") == 0) {
+            prefs->enh.anti_aliasing = (iv != 0);
+        } else if (strcmp(k, "frame_interpolation") == 0) {
+            prefs->enh.frame_interpolation = (iv != 0);
+        } else if (strcmp(k, "vsync") == 0) {
+            prefs->enh.vsync = (iv != 0);
         } else if (strcmp(k, "rolling_save_backups") == 0) {
             if (iv < 0) iv = 0;
             if (iv > 10) iv = 10;
@@ -74,6 +84,11 @@ bool pc_prefs_save_ini(const char *path, const PcRuntimePrefs *prefs) {
     fprintf(fp, "layout=%d\n", (int)prefs->enh.compositor.layout);
     fprintf(fp, "pip_corner=%d\n", (int)prefs->enh.compositor.pip_corner);
     fprintf(fp, "filter=%d\n", (int)prefs->enh.compositor.filter);
+    fprintf(fp, "upscaler=%d\n", (int)prefs->enh.compositor.upscaler);
+    fprintf(fp, "tex_upscaler=%d\n", (int)prefs->enh.tex_upscaler);
+    fprintf(fp, "anti_aliasing=%d\n", prefs->enh.anti_aliasing ? 1 : 0);
+    fprintf(fp, "frame_interpolation=%d\n", prefs->enh.frame_interpolation ? 1 : 0);
+    fprintf(fp, "vsync=%d\n", prefs->enh.vsync ? 1 : 0);
     fprintf(fp, "rolling_save_backups=%d\n", prefs->enh.rolling_save_backups);
     fprintf(fp, "rtc_offset_seconds=%lld\n", (long long)prefs->enh.rtc_offset_seconds);
     fprintf(fp, "no_mic_fallback=%d\n", prefs->enh.no_mic_fallback ? 1 : 0);

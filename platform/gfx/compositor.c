@@ -1,6 +1,7 @@
 #include "compositor.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -12,12 +13,17 @@
 #include <GL/gl.h>
 #endif
 
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+
 void ds_compositor_default_config(DsCompositorConfig *cfg) {
     if (!cfg) return;
     cfg->layout = PLATFORM_LAYOUT_WIDESCREEN_PIP;
     cfg->pip_corner = DS_PIP_TOP_RIGHT;
     cfg->pip_scale = 0.28f;
     cfg->filter = DS_FILTER_LINEAR;
+    cfg->upscaler = DS_UPSCALE_MMPX_2X;
     cfg->swap_screens = false;
 }
 
@@ -161,30 +167,99 @@ bool ds_compositor_window_to_touch(const DsCompositorLayout *layout,
     return true;
 }
 
-static GLuint g_tex_top = 0;
-static GLuint g_tex_bot = 0;
-static int g_tex_top_w = 0, g_tex_top_h = 0;
-static int g_tex_bot_w = 0, g_tex_bot_h = 0;
+typedef struct DsCompositorTexCache {
+    GLuint tex_id;
+    int cached_w;
+    int cached_h;
+    int last_src_w;
+    int last_src_h;
+    DsUpscalerMode last_mode;
+    uint64_t last_hash;
+    bool has_hash;
+    uint32_t *up_buf;
+    size_t up_cap;
+} DsCompositorTexCache;
 
-static void draw_textured_rect(GLuint *tex_id, int *cached_w, int *cached_h,
+static DsCompositorTexCache g_cache_top = {0};
+static DsCompositorTexCache g_cache_bot = {0};
+
+static void destroy_tex_cache(DsCompositorTexCache *c) {
+    if (c->tex_id != 0) {
+        glDeleteTextures(1, &c->tex_id);
+        c->tex_id = 0;
+    }
+    free(c->up_buf);
+    c->up_buf = NULL;
+    c->up_cap = 0;
+    c->cached_w = c->cached_h = 0;
+    c->last_src_w = c->last_src_h = 0;
+    c->has_hash = false;
+}
+
+void ds_compositor_shutdown_gl(void) {
+    destroy_tex_cache(&g_cache_top);
+    destroy_tex_cache(&g_cache_bot);
+}
+
+static void draw_textured_rect(DsCompositorTexCache *c,
                                const DsScreenRect *r, int window_w, int window_h,
-                               const uint32_t *rgba, int tex_w, int tex_h, DsScreenFilter filter) {
-    if (!rgba || r->w <= 0 || r->h <= 0 || tex_w <= 0 || tex_h <= 0) return;
+                               const uint32_t *rgba, int src_w, int src_h,
+                               DsScreenFilter filter, DsUpscalerMode upscaler) {
+    if (!rgba || r->w <= 0 || r->h <= 0 || src_w <= 0 || src_h <= 0) return;
+
     bool newly_created = false;
-    if (*tex_id == 0) {
-        glGenTextures(1, tex_id);
+    if (c->tex_id == 0) {
+        glGenTextures(1, &c->tex_id);
         newly_created = true;
     }
-    glBindTexture(GL_TEXTURE_2D, *tex_id);
+    glBindTexture(GL_TEXTURE_2D, c->tex_id);
     GLint gl_filter = (filter == DS_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter);
-    if (newly_created || *cached_w != tex_w || *cached_h != tex_h) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex_w, tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        *cached_w = tex_w;
-        *cached_h = tex_h;
-    } else {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, tex_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    uint64_t frame_hash = ds_upscale_hash_rgba(rgba, src_w, src_h);
+    bool dirty = newly_created || !c->has_hash ||
+                 c->last_hash != frame_hash ||
+                 c->last_mode != upscaler ||
+                 c->last_src_w != src_w || c->last_src_h != src_h;
+
+    if (dirty) {
+        const uint32_t *upload_ptr = rgba;
+        int upload_w = src_w;
+        int upload_h = src_h;
+
+        if (upscaler != DS_UPSCALE_NONE) {
+            int factor = ds_upscaler_factor(upscaler);
+            size_t needed = (size_t)src_w * (size_t)factor * (size_t)src_h * (size_t)factor;
+            if (needed > c->up_cap) {
+                uint32_t *nb = (uint32_t *)realloc(c->up_buf, needed * sizeof(uint32_t));
+                if (nb) {
+                    c->up_buf = nb;
+                    c->up_cap = needed;
+                }
+            }
+            if (c->up_buf && needed <= c->up_cap &&
+                ds_upscale_apply(upscaler, rgba, src_w, src_h, c->up_buf, &upload_w, &upload_h)) {
+                upload_ptr = c->up_buf;
+            }
+        }
+
+        if (newly_created || c->cached_w != upload_w || c->cached_h != upload_h) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, upload_w, upload_h, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, upload_ptr);
+            c->cached_w = upload_w;
+            c->cached_h = upload_h;
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, upload_w, upload_h,
+                            GL_RGBA, GL_UNSIGNED_BYTE, upload_ptr);
+        }
+        c->last_hash = frame_hash;
+        c->last_mode = upscaler;
+        c->last_src_w = src_w;
+        c->last_src_h = src_h;
+        c->has_hash = true;
     }
 
     float x0 = (2.0f * (float)r->x / (float)window_w) - 1.0f;
@@ -209,6 +284,7 @@ void ds_compositor_present_gl(const DsCompositorConfig *cfg,
     DsCompositorLayout layout;
     ds_compositor_compute_layout(cfg, window_w, window_h, &layout);
     DsScreenFilter filter = cfg ? cfg->filter : DS_FILTER_LINEAR;
+    DsUpscalerMode upscaler = cfg ? cfg->upscaler : DS_UPSCALE_MMPX_2X;
 
     glViewport(0, 0, window_w, window_h);
     glMatrixMode(GL_PROJECTION);
@@ -224,15 +300,15 @@ void ds_compositor_present_gl(const DsCompositorConfig *cfg,
 
     if (cfg && cfg->layout == PLATFORM_LAYOUT_WIDESCREEN_PIP) {
         if (!cfg->swap_screens) {
-            draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
-            draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
+            draw_textured_rect(&g_cache_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter, upscaler);
+            draw_textured_rect(&g_cache_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter, upscaler);
         } else {
-            draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
-            draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+            draw_textured_rect(&g_cache_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter, upscaler);
+            draw_textured_rect(&g_cache_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter, upscaler);
         }
     } else {
-        draw_textured_rect(&g_tex_top, &g_tex_top_w, &g_tex_top_h, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter);
-        draw_textured_rect(&g_tex_bot, &g_tex_bot_w, &g_tex_bot_h, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter);
+        draw_textured_rect(&g_cache_top, &layout.top_rect, window_w, window_h, top_rgba, top_w, top_h, filter, upscaler);
+        draw_textured_rect(&g_cache_bot, &layout.bottom_rect, window_w, window_h, bot_rgba, bot_w, bot_h, filter, upscaler);
     }
 
     glDisable(GL_TEXTURE_2D);

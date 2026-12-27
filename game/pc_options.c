@@ -14,6 +14,10 @@ void pc_options_default(PcEnhancementConfig *cfg) {
     cfg->rolling_save_backups = 3;
     cfg->rtc_offset_seconds = 0;
     ds_compositor_default_config(&cfg->compositor);
+    cfg->tex_upscaler = DS_UPSCALE_XBR_2X;
+    cfg->anti_aliasing = true;
+    cfg->frame_interpolation = true;
+    cfg->vsync = false;
     cfg->no_mic_fallback = true;
 
     /* Default keyboard bindings (ASCII / virtual key codes) */
@@ -62,10 +66,14 @@ void pc_options_apply(const PcEnhancementConfig *cfg, int window_w, int window_h
 
     int scale = cfg->internal_res_scale;
     if (scale < 1) scale = 1;
-    if (scale > 4) scale = 4;
+    if (scale > 8) scale = 8;
     int fb_h = DS_SCREEN_HEIGHT * scale;
     int fb_w = (int)((float)fb_h * aspect + 0.5f);
     ds3d_resize_framebuffer(ctx3d, fb_w, fb_h);
+
+    nsbmd_set_tex_upscaler(cfg->tex_upscaler);
+    nsbmd_set_tex_filter(cfg->compositor.filter != DS_FILTER_NEAREST);
+    nsbmd_set_msaa_enabled(cfg->anti_aliasing);
 
     CARD_HostSetRollingBackups(cfg->rolling_save_backups);
     RTC_HostSetTimeOffsetSeconds(cfg->rtc_offset_seconds);
@@ -114,6 +122,40 @@ int pc_pacer_advance(PcFramePacer *p, double frame_dt_sec) {
 
 float pc_lerp_f(float prev, float curr, float alpha) {
     return prev + (curr - prev) * alpha;
+}
+
+int pc_options_sanitize_fps(int fps) {
+    if (fps <= 0) return 0; /* Unlimited */
+    if (fps <= 30) return 30;
+    if (fps <= 60) return 60;
+    if (fps <= 120) return 120;
+    if (fps <= 144) return 144;
+    return 240;
+}
+
+int pc_options_next_fps(int cur_fps) {
+    static const int kFpsPresets[6] = {30, 60, 120, 144, 240, 0};
+    int s = pc_options_sanitize_fps(cur_fps);
+    for (int i = 0; i < 6; ++i) {
+        if (kFpsPresets[i] == s) return kFpsPresets[(i + 1) % 6];
+    }
+    return 60;
+}
+
+uint64_t pc_options_frame_budget_us(int target_fps) {
+    int s = pc_options_sanitize_fps(target_fps);
+    if (s <= 0) return 0ULL;
+    return (1000000ULL + (uint64_t)(s / 2)) / (uint64_t)s;
+}
+
+int pc_options_next_res_scale(int cur_scale) {
+    static const int kScales[6] = {1, 2, 3, 4, 6, 8};
+    for (int i = 0; i < 6; ++i) {
+        if (cur_scale <= kScales[i]) {
+            return kScales[(i + 1) % 6];
+        }
+    }
+    return 1;
 }
 
 void pc_rtc_skip_minutes(PcEnhancementConfig *cfg, int64_t minutes) {

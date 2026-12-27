@@ -68,10 +68,50 @@ static void test_qol_rtc_and_rebind(void) {
     CHECK(pc_translate_host_key(&cfg, 'Z') == 0u);
 }
 
+static void test_high_fps_and_8x_upscaling(void) {
+    PcEnhancementConfig cfg;
+    pc_options_default(&cfg);
+
+    /* Cycle through 30 -> 60 -> 120 -> 144 -> 240 -> 0 (Unlimited) -> 30 */
+    CHECK(pc_options_next_fps(30) == 60);
+    CHECK(pc_options_next_fps(60) == 120);
+    CHECK(pc_options_next_fps(120) == 144);
+    CHECK(pc_options_next_fps(144) == 240);
+    CHECK(pc_options_next_fps(240) == 0);
+    CHECK(pc_options_next_fps(0) == 30);
+
+    CHECK(pc_options_frame_budget_us(60) == 16667ULL);
+    CHECK(pc_options_frame_budget_us(120) == 8333ULL);
+    CHECK(pc_options_frame_budget_us(240) == 4167ULL);
+    CHECK(pc_options_frame_budget_us(0) == 0ULL);
+
+    /* Simulate 240 rendered frames at 1/240s each -> still produces 30 simulation ticks! */
+    PcFramePacer p;
+    pc_pacer_init(&p);
+    int ticks_240 = 0;
+    for (int f = 0; f < 240; ++f) {
+        ticks_240 += pc_pacer_advance(&p, 1.0 / 240.0);
+    }
+    CHECK(p.render_frames == 240u);
+    CHECK(ticks_240 == 30 || ticks_240 == 29);
+
+    /* Verify 8x internal 3D resolution scaling + texture upscaler propagation */
+    cfg.aspect_mode = PC_ASPECT_NATIVE_4_3;
+    cfg.internal_res_scale = 8;
+    cfg.tex_upscaler = DS_UPSCALE_GDAPT_MMPX_2X;
+    cfg.anti_aliasing = false;
+    pc_options_apply(&cfg, 1280, 720);
+    Ds3dContext *ctx = ds3d_get_context();
+    CHECK(ctx->fb_width == 2048 && ctx->fb_height == 1536);
+    CHECK(nsbmd_get_tex_upscaler() == DS_UPSCALE_GDAPT_MMPX_2X);
+    CHECK(!nsbmd_get_msaa_enabled());
+}
+
 int main(void) {
     test_widescreen_and_raycast();
     test_60fps_pacer();
     test_qol_rtc_and_rebind();
+    test_high_fps_and_8x_upscaling();
     printf("test_pc_enhancements: all checks passed\n");
     return 0;
 }

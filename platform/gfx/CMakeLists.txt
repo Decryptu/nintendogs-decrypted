@@ -3,6 +3,7 @@ add_library(nintendogs_gfx STATIC
     ds_3d.c
     nsbmd.c
     nsbca.c
+    upscaler.c
     compositor.c
     hud_overlay.c
 )

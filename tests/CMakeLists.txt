@@ -58,6 +58,10 @@ add_executable(test_comp4x4 test_comp4x4.c)
 target_link_libraries(test_comp4x4 PRIVATE nintendogs_gfx)
 add_test(NAME test_comp4x4 COMMAND test_comp4x4)
 
+add_executable(test_upscaler test_upscaler.c)
+target_link_libraries(test_upscaler PRIVATE nintendogs_gfx)
+add_test(NAME test_upscaler COMMAND test_upscaler)
+
 if(NINTENDOGS_AP)
     add_executable(test_ap_client test_ap_client.cpp)
     target_link_libraries(test_ap_client PRIVATE nintendogs_ap)

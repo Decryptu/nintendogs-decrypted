@@ -1,6 +1,7 @@
 #include "nsbmd.h"
 #include "nsbca.h"
 #include "ds_2d.h"
+#include "upscaler.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -15,6 +16,119 @@
 #else
 #include <GL/gl.h>
 #endif
+
+#ifndef GL_MULTISAMPLE
+#define GL_MULTISAMPLE 0x809D
+#endif
+
+static DsUpscalerMode g_nsbmd_tex_upscaler = DS_UPSCALE_XBR_2X;
+static bool g_nsbmd_tex_linear_mipmap = true;
+static bool g_nsbmd_msaa_enabled = true;
+static uint32_t g_nsbmd_tex_gen = 1u;
+
+void nsbmd_set_tex_upscaler(DsUpscalerMode mode) {
+    if (mode >= DS_UPSCALE_MODE_COUNT) mode = DS_UPSCALE_NONE;
+    if (g_nsbmd_tex_upscaler != mode) {
+        g_nsbmd_tex_upscaler = mode;
+        g_nsbmd_tex_gen++;
+    }
+}
+
+DsUpscalerMode nsbmd_get_tex_upscaler(void) {
+    return g_nsbmd_tex_upscaler;
+}
+
+void nsbmd_set_tex_filter(bool linear_mipmap) {
+    if (g_nsbmd_tex_linear_mipmap != linear_mipmap) {
+        g_nsbmd_tex_linear_mipmap = linear_mipmap;
+        g_nsbmd_tex_gen++;
+    }
+}
+
+bool nsbmd_get_tex_filter(void) {
+    return g_nsbmd_tex_linear_mipmap;
+}
+
+void nsbmd_set_msaa_enabled(bool enabled) {
+    g_nsbmd_msaa_enabled = enabled;
+}
+
+bool nsbmd_get_msaa_enabled(void) {
+    return g_nsbmd_msaa_enabled;
+}
+
+/* Upload an RGBA8888 texture with optional pixel-art upscaling and full mipmap pyramid. */
+static void nsbmd_upload_gl_texture(NsbmdTexture *tex) {
+    if (!tex || !tex->rgba || tex->width <= 0 || tex->height <= 0) return;
+
+    GLuint id = (GLuint)tex->gl_tex_id;
+    if (id == 0u) {
+        glGenTextures(1, &id);
+        tex->gl_tex_id = (uint32_t)id;
+    }
+    glBindTexture(GL_TEXTURE_2D, id);
+
+    const uint32_t *base_ptr = tex->rgba;
+    int cur_w = tex->width;
+    int cur_h = tex->height;
+    uint32_t *upscaled = NULL;
+
+    if (g_nsbmd_tex_upscaler != DS_UPSCALE_NONE && cur_w <= 512 && cur_h <= 512) {
+        int factor = ds_upscaler_factor(g_nsbmd_tex_upscaler);
+        size_t up_count = (size_t)cur_w * (size_t)factor * (size_t)cur_h * (size_t)factor;
+        upscaled = (uint32_t *)malloc(up_count * sizeof(uint32_t));
+        if (upscaled) {
+            int uw = cur_w, uh = cur_h;
+            if (ds_upscale_apply(g_nsbmd_tex_upscaler, tex->rgba, cur_w, cur_h, upscaled, &uw, &uh)) {
+                base_ptr = upscaled;
+                cur_w = uw;
+                cur_h = uh;
+            }
+        }
+    }
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    if (g_nsbmd_tex_linear_mipmap) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+        /* Upload mip level 0 and iteratively box-filter down to 1x1 (OpenGL 1.1 compatible). */
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cur_w, cur_h, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, base_ptr);
+
+        int level = 1;
+        int mw = cur_w;
+        int mh = cur_h;
+        uint32_t *prev_buf = NULL;
+        const uint32_t *src_lvl = base_ptr;
+        while (mw > 1 || mh > 1) {
+            int nw = (mw > 1) ? (mw / 2) : 1;
+            int nh = (mh > 1) ? (mh / 2) : 1;
+            uint32_t *next_buf = (uint32_t *)malloc((size_t)nw * (size_t)nh * sizeof(uint32_t));
+            if (!next_buf) break;
+            ds_downsample_2x_box(src_lvl, mw, mh, next_buf);
+            glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA, nw, nh, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, next_buf);
+            free(prev_buf);
+            prev_buf = next_buf;
+            src_lvl = prev_buf;
+            mw = nw;
+            mh = nh;
+            level++;
+        }
+        free(prev_buf);
+    } else {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cur_w, cur_h, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, base_ptr);
+    }
+
+    free(upscaled);
+    tex->tex_upload_gen = g_nsbmd_tex_gen;
+}
 
 static uint16_t rd_u16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -1102,6 +1216,11 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
     }
 
     glViewport(vp_x, vp_y, vp_w, vp_h);
+    if (g_nsbmd_msaa_enabled) {
+        glEnable(GL_MULTISAMPLE);
+    } else {
+        glDisable(GL_MULTISAMPLE);
+    }
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
@@ -1176,17 +1295,8 @@ void nsbmd_draw_gl_with_anim(NsbmdModel *model, const NsbcaAnim *anim, float fra
 
         if (tex) {
             if (tex->rgba && tex->width > 0 && tex->height > 0) {
-                if (tex->gl_tex_id == 0u) {
-                    GLuint id = 0;
-                    glGenTextures(1, &id);
-                    glBindTexture(GL_TEXTURE_2D, id);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->width, tex->height, 0,
-                                 GL_RGBA, GL_UNSIGNED_BYTE, tex->rgba);
-                    tex->gl_tex_id = (uint32_t)id;
+                if (tex->gl_tex_id == 0u || tex->tex_upload_gen != g_nsbmd_tex_gen) {
+                    nsbmd_upload_gl_texture(tex);
                 } else {
                     glBindTexture(GL_TEXTURE_2D, (GLuint)tex->gl_tex_id);
                 }

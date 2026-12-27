@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "platform_app.h"
+#include "upscaler.h"
 #include "nitro/g2.h"
 #include "nitro/gx.h"
 
@@ -36,6 +37,7 @@ typedef struct DsCompositorConfig {
     DsPipCorner pip_corner;
     float pip_scale; /* 0.15 .. 0.45, default 0.28 */
     DsScreenFilter filter;
+    DsUpscalerMode upscaler;
     bool swap_screens;
 } DsCompositorConfig;
 
@@ -62,6 +64,9 @@ void ds_compositor_present_gl(const DsCompositorConfig *cfg,
                               int window_w, int window_h,
                               const uint32_t *top_rgba, int top_w, int top_h,
                               const uint32_t *bot_rgba, int bot_w, int bot_h);
+
+/* Release cached GPU textures and CPU upscaler scratch buffers. */
+void ds_compositor_shutdown_gl(void);
 
 #ifdef __cplusplus
 }

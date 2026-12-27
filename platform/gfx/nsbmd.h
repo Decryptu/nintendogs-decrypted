@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "upscaler.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -32,6 +34,7 @@ typedef struct NsbmdTexture {
     int height;
     uint32_t *rgba; /* width * height RGBA8888 */
     uint32_t gl_tex_id;
+    uint32_t tex_upload_gen;
 } NsbmdTexture;
 
 typedef struct NsbmdModel {
@@ -67,6 +70,15 @@ void nsbmd_free(NsbmdModel *model);
 /* Evaluate 32 per-bone skinning delta matrices (anim_world * inv_bind) for a given NSBCA frame. */
 void nsbmd_compute_skin_matrices(const NsbmdModel *model, const struct NsbcaAnim *anim,
                                  float frame_f, float out_skin[32][16]);
+
+/* Configure global 3D texture upscaling, mipmap filtering, and MSAA.
+ * Changing upscaler or filter automatically triggers live texture re-upload on next draw. */
+void nsbmd_set_tex_upscaler(DsUpscalerMode mode);
+DsUpscalerMode nsbmd_get_tex_upscaler(void);
+void nsbmd_set_tex_filter(bool linear_mipmap);
+bool nsbmd_get_tex_filter(void);
+void nsbmd_set_msaa_enabled(bool enabled);
+bool nsbmd_get_msaa_enabled(void);
 
 /* Render an NsbmdModel into the current OpenGL context with a 3D transform & camera. */
 void nsbmd_draw_gl(NsbmdModel *model, int vp_x, int vp_y, int vp_w, int vp_h,

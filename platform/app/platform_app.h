@@ -80,6 +80,12 @@ void platform_app_get_input(const PlatformApp *app, PlatformInputState *out);
 /* Query current live window client dimensions (tracks dynamic user resizes). */
 void platform_app_get_size(const PlatformApp *app, int *out_w, int *out_h);
 
+/* Synchronize active screen layout so mouse-to-touch coordinate mapping stays accurate. */
+void platform_app_set_layout(PlatformApp *app, PlatformScreenLayout layout);
+
+/* Enable or disable OpenGL VSync (swap interval 1 vs 0) for high-FPS pacing. */
+void platform_app_set_vsync(PlatformApp *app, bool enabled);
+
 /* Show a user-facing modal notice (Win32 MessageBox when windowed, stderr otherwise). */
 void platform_app_show_notice(bool headless, const char *title, const char *body);
 
@@ -98,6 +104,8 @@ void platform_app_mic_stop(PlatformApp *app);
 /* High-resolution monotonic clock and sleep. */
 uint64_t platform_time_us(void);
 void platform_sleep_ms(uint32_t ms);
+/* Hybrid sleep + sub-millisecond spin-wait for jitter-free 60/120/144/240 FPS pacing. */
+void platform_sleep_until_us(uint64_t target_us);
 
 /* Host local wall-clock time + configurable offset (seconds) for RTC shim. */
 void platform_rtc_get_time(int64_t offset_seconds, PlatformRtcTime *out);

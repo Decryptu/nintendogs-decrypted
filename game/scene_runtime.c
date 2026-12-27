@@ -288,6 +288,14 @@ void scene_runtime_init(SceneRuntime *rt, bool rom_mounted) {
     }
     rt->walk_seed = 1u;
     rt->camera_yaw = 25.0f;
+    rt->prev_camera_yaw = 25.0f;
+    rt->interp_alpha = 1.0f;
+    rt->frame_interp_enabled = true;
+    rt->hud_2d_upscaler = DS_UPSCALE_MMPX_2X;
+    rt->hud_3d_upscaler = DS_UPSCALE_XBR_2X;
+    rt->hud_res_scale = 3;
+    rt->hud_target_fps = 60;
+    rt->hud_aa_enabled = true;
     rt->next_trick_idx = (int)DS_VOICE_CMD_SIT;
     adge_dog_ai_init(&rt->dog_ai, 0xAD6E0003u);
     snprintf(rt->puppy_name_input, sizeof(rt->puppy_name_input), "Biscuit");
@@ -374,12 +382,18 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
     float anim_y = 0.0f, anim_z = 0.0f;
     int aidx = rt->active_anim_idx % 9;
     const NsbcaAnim *active_anim = rt->dog_anims_loaded[aidx] ? &rt->dog_anims[aidx] : NULL;
-    float anim_frame = rt->anim_time * 30.0f;
+    float alpha = rt->frame_interp_enabled ? rt->interp_alpha : 1.0f;
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    float render_time = pc_lerp_f(rt->prev_anim_time, rt->anim_time, alpha);
+    float render_cam_yaw = pc_lerp_f(rt->prev_camera_yaw, rt->camera_yaw, alpha);
+    float render_dog_yaw = pc_lerp_f(rt->prev_dog_yaw, rt->dog_ai.current_yaw_deg, alpha);
+    float anim_frame = render_time * 30.0f;
     if (active_anim) {
         nsbca_sample_root(active_anim, anim_frame, &anim_y, &anim_z);
     }
     float bob = anim_y + rt->pet_sparkle * 0.08f;
-    float yaw = rt->camera_yaw + rt->dog_ai.current_yaw_deg + sinf(rt->anim_time * 0.6f) * 6.0f;
+    float yaw = render_cam_yaw + render_dog_yaw + sinf(render_time * 0.6f) * 6.0f;
 
     if (rt->room_model_loaded) {
         /* Place camera inside the 3D room/park so walls & floor surround the puppy */
@@ -394,11 +408,11 @@ void scene_runtime_render_gl_3d(SceneRuntime *rt, const DsCompositorLayout *layo
         nsbmd_draw_gl_with_anim(&rt->dog_model, active_anim, anim_frame,
                                 r->x, gl_y, r->w, r->h,
                                 aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
-                                rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+                                render_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
     } else {
         nsbmd_draw_gl_animated(&rt->dog_model, r->x, gl_y, r->w, r->h,
                                aspect, yaw, 14.0f, 2.55f, -0.26f + bob,
-                               rt->anim_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
+                               render_time, rt->pet_sparkle > 0.1f, !rt->room_model_loaded);
     }
 
     /* Render companion puppies in the Home Room with their own distinct 3D breed models */
@@ -497,31 +511,39 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
     /* In-Game PC Options / QoL / No-Mic Trick Picker Modal Overlay (F1 / Tab / Shift) */
     if (rt->options_open) {
-        float ow = 480.0f, oh = 354.0f;
+        float ow = 520.0f, oh = 440.0f;
         float ox = ((float)window_w - ow) * 0.5f;
         float oy = ((float)window_h - oh) * 0.5f;
         hud_draw_rect(ox, oy, ow, oh, 0.05f, 0.07f, 0.11f, 0.94f);
-        hud_draw_text(ox + 16.0f, oy + 14.0f, 1.9f, "PC OPTIONS / QOL / NO-MIC TRICKS", 0.35f, 0.88f, 0.76f, 1.0f);
+        hud_draw_text(ox + 16.0f, oy + 14.0f, 1.9f, "PC OPTIONS / UPSCALING / FPS / QOL", 0.35f, 0.88f, 0.76f, 1.0f);
 
-        char opt_lines[10][72];
-        snprintf(opt_lines[0], sizeof(opt_lines[0]), "1. CYCLE SCREEN LAYOUT (PIP/STACKED/SIDE)");
-        snprintf(opt_lines[1], sizeof(opt_lines[1]), "2. CYCLE ASPECT RATIO (16:9 / 21:9 / 4:3)");
-        snprintf(opt_lines[2], sizeof(opt_lines[2]), "3. TOGGLE TARGET FPS (60 / 30)");
-        snprintf(opt_lines[3], sizeof(opt_lines[3]), "4. BGM MUSIC: %s", rt->bgm_muted ? "MUTED" : "ON");
-        snprintf(opt_lines[4], sizeof(opt_lines[4]), "5. RTC TIME SKIP (+1 HOUR)");
-        snprintf(opt_lines[5], sizeof(opt_lines[5]), "6. DOG ACCESSORY: %s", kAcceNames[rt->current_acce_idx % 5]);
-        snprintf(opt_lines[6], sizeof(opt_lines[6]), "7. NO-MIC TRICK: %s",
+        char fps_label[24];
+        if (rt->hud_target_fps <= 0) snprintf(fps_label, sizeof(fps_label), "UNLIMITED");
+        else snprintf(fps_label, sizeof(fps_label), "%d FPS", rt->hud_target_fps);
+
+        char opt_lines[13][76];
+        snprintf(opt_lines[0], sizeof(opt_lines[0]), "1. SCREEN LAYOUT (PIP / STACKED / SIDE)");
+        snprintf(opt_lines[1], sizeof(opt_lines[1]), "2. ASPECT RATIO (16:9 / 21:9 / 4:3 / AUTO)");
+        snprintf(opt_lines[2], sizeof(opt_lines[2]), "3. 2D UPSCALER: %s", ds_upscaler_name(rt->hud_2d_upscaler));
+        snprintf(opt_lines[3], sizeof(opt_lines[3]), "4. 3D TEX UPSCALER: %s", ds_upscaler_name(rt->hud_3d_upscaler));
+        snprintf(opt_lines[4], sizeof(opt_lines[4]), "5. 3D RES SCALE: %dX  |  MSAA: %s",
+                 rt->hud_res_scale, rt->hud_aa_enabled ? "4X ON" : "OFF");
+        snprintf(opt_lines[5], sizeof(opt_lines[5]), "6. TARGET FPS: %s", fps_label);
+        snprintf(opt_lines[6], sizeof(opt_lines[6]), "7. BGM MUSIC: %s", rt->bgm_muted ? "MUTED" : "ON");
+        snprintf(opt_lines[7], sizeof(opt_lines[7]), "8. RTC TIME SKIP (+1 HOUR)");
+        snprintf(opt_lines[8], sizeof(opt_lines[8]), "9. DOG ACCESSORY: %s", kAcceNames[rt->current_acce_idx % 5]);
+        snprintf(opt_lines[9], sizeof(opt_lines[9]), "10. NO-MIC TRICK: %s",
                  ds_voice_command_name((DsVoiceCommand)rt->next_trick_idx));
-        snprintf(opt_lines[7], sizeof(opt_lines[7]), "8. SAVE CARD + NINTENDOGS.INI");
-        snprintf(opt_lines[8], sizeof(opt_lines[8]), "9. ARCHIPELAGO CONNECT / CHAT / SOLO");
-        snprintf(opt_lines[9], sizeof(opt_lines[9]), "10. IMPORT RETAIL DS .SAV / .DSV");
+        snprintf(opt_lines[10], sizeof(opt_lines[10]), "11. SAVE CARD + NINTENDOGS.INI");
+        snprintf(opt_lines[11], sizeof(opt_lines[11]), "12. ARCHIPELAGO CONNECT / CHAT / SOLO");
+        snprintf(opt_lines[12], sizeof(opt_lines[12]), "13. IMPORT RETAIL DS .SAV / .DSV");
 
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < 13; ++i) {
             float ry = oy + 46.0f + (float)i * 29.0f;
             if (i == rt->options_cursor) {
                 hud_draw_rect(ox + 10.0f, ry - 4.0f, ow - 20.0f, 24.0f, 0.18f, 0.45f, 0.38f, 0.92f);
             }
-            hud_draw_text(ox + 18.0f, ry + 2.0f, 1.5f, opt_lines[i], 0.96f, 0.98f, 1.0f, 1.0f);
+            hud_draw_text(ox + 18.0f, ry + 2.0f, 1.45f, opt_lines[i], 0.96f, 0.98f, 1.0f, 1.0f);
         }
     }
 
@@ -567,6 +589,17 @@ void scene_runtime_render_gl_hud(const SceneRuntime *rt, int window_w, int windo
 
 void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                           PcEnhancementConfig *pc_cfg, float dt_sec) {
+    rt->prev_anim_time = rt->anim_time;
+    rt->prev_camera_yaw = rt->camera_yaw;
+    rt->prev_dog_yaw = rt->dog_ai.current_yaw_deg;
+    if (pc_cfg) {
+        rt->frame_interp_enabled = pc_cfg->frame_interpolation;
+        rt->hud_2d_upscaler = pc_cfg->compositor.upscaler;
+        rt->hud_3d_upscaler = pc_cfg->tex_upscaler;
+        rt->hud_res_scale = pc_cfg->internal_res_scale;
+        rt->hud_target_fps = pc_cfg->target_fps;
+        rt->hud_aa_enabled = pc_cfg->anti_aliasing;
+    }
     rt->anim_time += dt_sec;
     if (rt->toast_timer > 0.0f) {
         rt->toast_timer -= dt_sec;
@@ -650,18 +683,18 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
 
     if (rt->options_open) {
         if (touch_click) {
-            if (in->touch_y >= 44u && in->touch_y <= 156u) {
-                int row = (int)((in->touch_y - 44u) / 11u);
-                if (row >= 0 && row < 10) rt->options_cursor = row;
+            if (in->touch_y >= 34u && in->touch_y <= 164u) {
+                int row = (int)((in->touch_y - 34u) / 10u);
+                if (row >= 0 && row < 13) rt->options_cursor = row;
             } else {
                 rt->options_open = false;
                 return;
             }
         }
         if (pressed & PLATFORM_KEY_UP) {
-            rt->options_cursor = (rt->options_cursor + 9) % 10;
+            rt->options_cursor = (rt->options_cursor + 12) % 13;
         } else if (pressed & PLATFORM_KEY_DOWN) {
-            rt->options_cursor = (rt->options_cursor + 1) % 10;
+            rt->options_cursor = (rt->options_cursor + 1) % 13;
         } else if (pressed & PLATFORM_KEY_B) {
             rt->options_open = false;
         } else if (touch_click || (pressed & (PLATFORM_KEY_A | PLATFORM_KEY_START))) {
@@ -669,32 +702,75 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
             case 0: {
                 int next = ((int)pc_cfg->compositor.layout + 1) % 3;
                 pc_cfg->compositor.layout = (PlatformScreenLayout)next;
+                rt->pc_options_dirty = true;
                 scene_runtime_show_toast(rt, next == 0 ? "LAYOUT: STACKED" : (next == 1 ? "LAYOUT: SIDE-BY-SIDE" : "LAYOUT: 16:9 PIP"));
                 break;
             }
             case 1: {
                 int next = ((int)pc_cfg->aspect_mode + 1) % 4;
                 pc_cfg->aspect_mode = (PcAspectMode)next;
+                rt->pc_options_dirty = true;
                 static const char *kAspectLabels[4] = {
                     "ASPECT: 4:3", "ASPECT: 16:9", "ASPECT: 21:9", "ASPECT: AUTO"
                 };
                 scene_runtime_show_toast(rt, kAspectLabels[next]);
                 break;
             }
-            case 2:
-                pc_cfg->target_fps = (pc_cfg->target_fps >= 60) ? 30 : 60;
-                scene_runtime_show_toast(rt, pc_cfg->target_fps >= 60 ? "TARGET: 60 FPS" : "TARGET: 30 FPS");
+            case 2: {
+                DsUpscalerMode next = (DsUpscalerMode)(((int)pc_cfg->compositor.upscaler + 1) % DS_UPSCALE_MODE_COUNT);
+                pc_cfg->compositor.upscaler = next;
+                rt->hud_2d_upscaler = next;
+                rt->pc_options_dirty = true;
+                char msg[64];
+                snprintf(msg, sizeof(msg), "2D UPSCALER: %s", ds_upscaler_name(next));
+                scene_runtime_show_toast(rt, msg);
                 break;
-            case 3:
+            }
+            case 3: {
+                DsUpscalerMode next = (DsUpscalerMode)(((int)pc_cfg->tex_upscaler + 1) % DS_UPSCALE_MODE_COUNT);
+                pc_cfg->tex_upscaler = next;
+                rt->hud_3d_upscaler = next;
+                rt->pc_options_dirty = true;
+                char msg[64];
+                snprintf(msg, sizeof(msg), "3D TEX UPSCALER: %s", ds_upscaler_name(next));
+                scene_runtime_show_toast(rt, msg);
+                break;
+            }
+            case 4: {
+                int next_scale = pc_options_next_res_scale(pc_cfg->internal_res_scale);
+                if (next_scale == 1) {
+                    pc_cfg->anti_aliasing = !pc_cfg->anti_aliasing;
+                }
+                pc_cfg->internal_res_scale = next_scale;
+                rt->hud_res_scale = next_scale;
+                rt->hud_aa_enabled = pc_cfg->anti_aliasing;
+                rt->pc_options_dirty = true;
+                char msg[64];
+                snprintf(msg, sizeof(msg), "3D RES: %dX  MSAA: %s",
+                         next_scale, pc_cfg->anti_aliasing ? "4X ON" : "OFF");
+                scene_runtime_show_toast(rt, msg);
+                break;
+            }
+            case 5: {
+                pc_cfg->target_fps = pc_options_next_fps(pc_cfg->target_fps);
+                rt->hud_target_fps = pc_cfg->target_fps;
+                rt->pc_options_dirty = true;
+                char msg[64];
+                if (pc_cfg->target_fps <= 0) snprintf(msg, sizeof(msg), "TARGET FPS: UNLIMITED");
+                else snprintf(msg, sizeof(msg), "TARGET FPS: %d", pc_cfg->target_fps);
+                scene_runtime_show_toast(rt, msg);
+                break;
+            }
+            case 6:
                 rt->bgm_muted = !rt->bgm_muted;
                 rt->bgm_mute_dirty = true;
                 scene_runtime_show_toast(rt, rt->bgm_muted ? "BGM: MUTED" : "BGM: ON");
                 break;
-            case 4:
+            case 7:
                 pc_rtc_skip_hours(pc_cfg, 1);
                 scene_runtime_show_toast(rt, "RTC SKIPPED +1 HOUR!");
                 break;
-            case 5: {
+            case 8: {
                 rt->current_acce_idx = (rt->current_acce_idx + 1) % 5;
                 if (rt->acce_model_loaded) {
                     nsbmd_free(&rt->acce_model);
@@ -706,7 +782,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 scene_runtime_show_toast(rt, kAcceNames[rt->current_acce_idx]);
                 break;
             }
-            case 6: {
+            case 9: {
                 int dog = rt->gs.selected_dog;
                 DsVoiceCommand cmd = (DsVoiceCommand)rt->next_trick_idx;
                 ds_mic_trigger_voice_command(ds_mic_get_state(), cmd);
@@ -716,7 +792,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 if (rt->next_trick_idx >= DS_VOICE_CMD_COUNT) rt->next_trick_idx = DS_VOICE_CMD_CALL_DOG;
                 break;
             }
-            case 7: {
+            case 10: {
                 PcRuntimePrefs prefs;
                 prefs.enh = *pc_cfg;
                 prefs.bgm_muted = rt->bgm_muted;
@@ -726,11 +802,11 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 scene_runtime_show_toast(rt, (ok_card && ok_ini) ? "SAVED CARD & NINTENDOGS.INI!" : "SAVED CONFIG!");
                 break;
             }
-            case 8:
+            case 11:
                 rt->options_open = false;
                 rt->ap_panel_open = true;
                 break;
-            case 9: {
+            case 12: {
                 DsRetailSaveSummary sum;
                 bool ok = ds_save_import_file("saves/nintendogs.sav", &rt->gs, &sum) ||
                           ds_save_import_file("saves/nintendogs.dsv", &rt->gs, &sum);
@@ -758,6 +834,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
     if ((pressed & PLATFORM_KEY_L) && rt->scene != SCENE_KENNEL_ADOPT) {
         int next = ((int)pc_cfg->compositor.layout + 1) % 3;
         pc_cfg->compositor.layout = (PlatformScreenLayout)next;
+        rt->pc_options_dirty = true;
         const char *names[3] = {"Stacked", "Side-by-Side", "16:9 PiP"};
         printf("[Layout] Switched to %s\n", names[next]);
         fflush(stdout);

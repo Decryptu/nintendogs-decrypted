@@ -29,8 +29,14 @@ int main(void) {
     PcRuntimePrefs p1;
     pc_prefs_default(&p1);
     p1.enh.aspect_mode = PC_ASPECT_ULTRAWIDE_21_9;
-    p1.enh.target_fps = 30;
+    p1.enh.target_fps = 240;
+    p1.enh.internal_res_scale = 8;
     p1.enh.compositor.layout = PLATFORM_LAYOUT_SIDE_BY_SIDE;
+    p1.enh.compositor.upscaler = DS_UPSCALE_GDAPT_MMPX_2X;
+    p1.enh.tex_upscaler = DS_UPSCALE_MMPX_2X;
+    p1.enh.anti_aliasing = false;
+    p1.enh.frame_interpolation = false;
+    p1.enh.vsync = true;
     p1.enh.rtc_offset_seconds = 3600;
     p1.bgm_muted = true;
 
@@ -41,13 +47,19 @@ int main(void) {
     pc_prefs_default(&p2);
     CHECK(pc_prefs_load_ini(tmp_ini, &p2));
     CHECK(p2.enh.aspect_mode == PC_ASPECT_ULTRAWIDE_21_9);
-    CHECK(p2.enh.target_fps == 30);
+    CHECK(p2.enh.target_fps == 240);
+    CHECK(p2.enh.internal_res_scale == 8);
     CHECK(p2.enh.compositor.layout == PLATFORM_LAYOUT_SIDE_BY_SIDE);
+    CHECK(p2.enh.compositor.upscaler == DS_UPSCALE_GDAPT_MMPX_2X);
+    CHECK(p2.enh.tex_upscaler == DS_UPSCALE_MMPX_2X);
+    CHECK(p2.enh.anti_aliasing == false);
+    CHECK(p2.enh.frame_interpolation == false);
+    CHECK(p2.enh.vsync == true);
     CHECK(p2.enh.rtc_offset_seconds == 3600);
     CHECK(p2.bgm_muted == true);
     remove(tmp_ini);
 
-    /* 3. Verify Options overlay toggle & RTC skip inside SceneRuntime */
+    /* 3. Verify Options overlay toggle, upscaler/FPS controls & RTC skip inside SceneRuntime */
     SceneRuntime rt;
     scene_runtime_init(&rt, false);
     PcEnhancementConfig cfg;
@@ -59,8 +71,25 @@ int main(void) {
     scene_runtime_update(&rt, &in, &cfg, 0.016f);
     CHECK(rt.options_open == true);
 
-    /* Move cursor to row 4 (RTC +1 hour) and activate */
-    rt.options_cursor = 4;
+    /* Move cursor to row 2 (2D Upscaler) and activate */
+    rt.options_cursor = 2;
+    in.keys_held = PLATFORM_KEY_A;
+    scene_runtime_update(&rt, &in, &cfg, 0.016f);
+    CHECK(cfg.compositor.upscaler == DS_UPSCALE_XBR_2X);
+    CHECK(rt.pc_options_dirty == true);
+
+    /* Release A, then move cursor to row 5 (Target FPS: 60 -> 120) */
+    in.keys_held = 0;
+    scene_runtime_update(&rt, &in, &cfg, 0.016f);
+    rt.options_cursor = 5;
+    in.keys_held = PLATFORM_KEY_A;
+    scene_runtime_update(&rt, &in, &cfg, 0.016f);
+    CHECK(cfg.target_fps == 120);
+
+    /* Release A, then move cursor to row 7 (RTC +1 hour) and activate */
+    in.keys_held = 0;
+    scene_runtime_update(&rt, &in, &cfg, 0.016f);
+    rt.options_cursor = 7;
     in.keys_held = PLATFORM_KEY_A;
     scene_runtime_update(&rt, &in, &cfg, 0.016f);
     CHECK(cfg.rtc_offset_seconds == 3600);

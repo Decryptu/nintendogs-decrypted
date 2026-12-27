@@ -31,7 +31,7 @@ A standalone native PC port of **Nintendogs (NDS)** — starting with **Dachshun
   - **M6 — Packaging, Multi-Edition Support & Player Hub:**
     - **M6.1–M6.3:** cross-platform CI (`.github/workflows/ci.yml`), multi-edition ROM detector (`platform/fs/editions.c`, `test_editions`) covering Dachshund, Chihuahua, Lab, Shiba, Dalmatian, and Best Friends, and GitHub Pages Player Hub in `site/`.
 - **Next up (start here):**
-  - **v0.2.0** release prepared: full 30-bone `NSBCA` skeletal rendering, thread-safe `DsAudioMixer` & `SseqPlayer`, DS BIOS Huffman fix, atomic `CARD` saves, cached SDAT/3D texture & MVP fast paths, non-blocking WebSocket AP client with beatability-verified Play Solo & full 52-location coverage, completed `NintendogsWorld` AutoWorld hooks, updated Player Hub YAML builder, and cross-platform CI/release packaging. Ready for ongoing upstream `ADGE` decomp sync.
+  - **v0.2.0** release prepared: full 30-bone `NSBCA` skeletal rendering, thread-safe `DsAudioMixer` & `SseqPlayer`, DS BIOS Huffman fix, atomic `CARD` saves, cached SDAT/3D texture & MVP fast paths, **pixel-art & 3D texture upscaling** (MMPX 2x, xBR 2x, GDAPT anti-dither + MMPX 2x), **up to 8x 3D resolution scaling**, **4x MSAA + trilinear mipmaps**, **high-FPS interpolated presentation (30/60/120/144/240/Unlimited)** with sub-ms frame pacing, non-blocking WebSocket AP client with beatability-verified Play Solo & full 52-location coverage, completed `NintendogsWorld` AutoWorld hooks, updated Player Hub YAML builder, and cross-platform CI/release packaging. Ready for ongoing upstream `ADGE` decomp sync.
 
 ---
 

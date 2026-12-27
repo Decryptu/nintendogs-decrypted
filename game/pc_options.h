@@ -7,7 +7,9 @@
 #include "compositor.h"
 #include "ds_3d.h"
 #include "ds_audio.h"
+#include "nsbmd.h"
 #include "platform_app.h"
+#include "upscaler.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,12 +29,16 @@ typedef struct PcKeyBinding {
 
 typedef struct PcEnhancementConfig {
     PcAspectMode aspect_mode;
-    int internal_res_scale;      /* 1..4 (e.g. 4 = 1024x768 or 1920x1080) */
-    int target_fps;              /* 30 or 60 */
+    int internal_res_scale;      /* 1..8 (e.g. 4 = 1024x768, 8 = 2048x1536+) */
+    int target_fps;              /* 30, 60, 120, 144, 240, or 0 (Unlimited) */
     bool hud_keep_4_3_safe_zone; /* Prevent stretching 2D HUD in widescreen */
     int rolling_save_backups;    /* 0..10 */
     int64_t rtc_offset_seconds;
     DsCompositorConfig compositor;
+    DsUpscalerMode tex_upscaler; /* 3D texture upscaler (None / MMPX 2x / xBR 2x / GDAPT+MMPX) */
+    bool anti_aliasing;          /* 4x MSAA + trilinear mipmaps */
+    bool frame_interpolation;    /* Smooth high-FPS interpolation over 30 Hz sim */
+    bool vsync;                  /* OpenGL swap interval (disabled automatically for >60 FPS if false) */
     bool no_mic_fallback;
     PcKeyBinding bindings[12];
 } PcEnhancementConfig;
@@ -58,10 +64,16 @@ bool pc_widescreen_window_to_ray(const DsCompositorLayout *layout,
                                  int wx, int wy,
                                  float out_origin[3], float out_dir[3]);
 
-/* Fixed-timestep 30 Hz simulation + 60 FPS presentation pacer. */
+/* Fixed-timestep 30 Hz simulation + high-FPS (60..240 / Unlimited) presentation pacer. */
 void pc_pacer_init(PcFramePacer *p);
 int  pc_pacer_advance(PcFramePacer *p, double frame_dt_sec);
 float pc_lerp_f(float prev, float curr, float alpha);
+
+/* Helpers for supported high-FPS presets (30, 60, 120, 144, 240, 0=Unlimited) and 1x..8x res scale. */
+int pc_options_sanitize_fps(int fps);
+int pc_options_next_fps(int cur_fps);
+uint64_t pc_options_frame_budget_us(int target_fps);
+int pc_options_next_res_scale(int cur_scale);
 
 /* QoL: RTC time-skip & control remapping. */
 void pc_rtc_skip_minutes(PcEnhancementConfig *cfg, int64_t minutes);

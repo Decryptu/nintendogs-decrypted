@@ -40,6 +40,7 @@ struct PlatformApp {
     HGLRC hglrc;
     int client_w;
     int client_h;
+    bool timer_period_active;
 
 #define PLATFORM_WAVE_BUFS   4
 #define PLATFORM_WAVE_FRAMES 2048
@@ -93,6 +94,27 @@ void platform_sleep_ms(uint32_t ms) {
 #else
     usleep(ms * 1000u);
 #endif
+}
+
+void platform_sleep_until_us(uint64_t target_us) {
+    uint64_t now = platform_time_us();
+    if (now >= target_us) return;
+
+    /* Coarse OS sleep while > 2ms remain, then sub-millisecond spin-wait for exact pacing. */
+    while (now + 2000ULL < target_us) {
+        uint32_t sleep_ms = (uint32_t)((target_us - now - 1500ULL) / 1000ULL);
+        if (sleep_ms == 0u) break;
+        platform_sleep_ms(sleep_ms);
+        now = platform_time_us();
+    }
+    while (platform_time_us() < target_us) {
+        /* Yield CPU hint on spin */
+#if defined(_WIN32)
+        YieldProcessor();
+#elif defined(__x86_64__) || defined(__i386__)
+        __asm__ volatile("pause" ::: "memory");
+#endif
+    }
 }
 
 void platform_rtc_get_time(int64_t offset_seconds, PlatformRtcTime *out) {
@@ -267,6 +289,68 @@ static LRESULT CALLBACK platform_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 }
 #endif
 
+#ifdef _WIN32
+typedef BOOL (WINAPI *FnWglChoosePixelFormatARB)(HDC, const int *, const FLOAT *, UINT, int *, UINT *);
+typedef BOOL (WINAPI *FnWglSwapIntervalEXT)(int);
+
+static int probe_win32_msaa_pixel_format(HINSTANCE hinst, HDC target_hdc) {
+    WNDCLASSA dwc = {0};
+    dwc.style = CS_OWNDC;
+    dwc.lpfnWndProc = DefWindowProcA;
+    dwc.hInstance = hinst;
+    dwc.lpszClassName = "NintendogsGlProbeWnd";
+    RegisterClassA(&dwc);
+
+    HWND dummy = CreateWindowExA(0, dwc.lpszClassName, "", WS_OVERLAPPEDWINDOW,
+                                 0, 0, 1, 1, NULL, NULL, hinst, NULL);
+    if (!dummy) return 0;
+
+    HDC dhdc = GetDC(dummy);
+    PIXELFORMATDESCRIPTOR dpfd = {0};
+    dpfd.nSize = sizeof(dpfd);
+    dpfd.nVersion = 1;
+    dpfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    dpfd.iPixelType = PFD_TYPE_RGBA;
+    dpfd.cColorBits = 32;
+    dpfd.cDepthBits = 24;
+    int dpf = ChoosePixelFormat(dhdc, &dpfd);
+    int msaa_pf = 0;
+
+    if (dpf != 0 && SetPixelFormat(dhdc, dpf, &dpfd)) {
+        HGLRC drc = wglCreateContext(dhdc);
+        if (drc && wglMakeCurrent(dhdc, drc)) {
+            FnWglChoosePixelFormatARB fn_choose =
+                (FnWglChoosePixelFormatARB)(void *)wglGetProcAddress("wglChoosePixelFormatARB");
+            if (fn_choose) {
+                const int attribs[] = {
+                    0x2001, 1,      /* WGL_DRAW_TO_WINDOW_ARB */
+                    0x2010, 1,      /* WGL_SUPPORT_OPENGL_ARB */
+                    0x2011, 1,      /* WGL_DOUBLE_BUFFER_ARB */
+                    0x2013, 0x202B, /* WGL_PIXEL_TYPE_ARB = WGL_TYPE_RGBA_ARB */
+                    0x2014, 32,     /* WGL_COLOR_BITS_ARB */
+                    0x2022, 24,     /* WGL_DEPTH_BITS_ARB */
+                    0x2023, 8,      /* WGL_STENCIL_BITS_ARB */
+                    0x2041, 1,      /* WGL_SAMPLE_BUFFERS_ARB */
+                    0x2042, 4,      /* WGL_SAMPLES_ARB = 4x MSAA */
+                    0
+                };
+                int chosen = 0;
+                UINT num_fmts = 0;
+                if (fn_choose(target_hdc, attribs, NULL, 1, &chosen, &num_fmts) && num_fmts > 0) {
+                    msaa_pf = chosen;
+                }
+            }
+            wglMakeCurrent(NULL, NULL);
+            wglDeleteContext(drc);
+        }
+    }
+    ReleaseDC(dummy, dhdc);
+    DestroyWindow(dummy);
+    UnregisterClassA(dwc.lpszClassName, hinst);
+    return msaa_pf;
+}
+#endif
+
 PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
     PlatformApp *app = (PlatformApp *)calloc(1, sizeof(PlatformApp));
     if (!app) {
@@ -313,6 +397,9 @@ PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
         app->client_h = app->cfg.height;
 
         app->hdc = GetDC(app->hwnd);
+        if (timeBeginPeriod(1) == TIMERR_NOERROR) {
+            app->timer_period_active = true;
+        }
         PIXELFORMATDESCRIPTOR pfd = {0};
         pfd.nSize = sizeof(pfd);
         pfd.nVersion = 1;
@@ -321,7 +408,12 @@ PlatformApp *platform_app_create(const PlatformAppConfig *cfg) {
         pfd.cColorBits = 32;
         pfd.cDepthBits = 24;
         pfd.cStencilBits = 8;
-        int pf = ChoosePixelFormat(app->hdc, &pfd);
+        int pf = probe_win32_msaa_pixel_format(hinst, app->hdc);
+        if (pf != 0) {
+            DescribePixelFormat(app->hdc, pf, sizeof(pfd), &pfd);
+        } else {
+            pf = ChoosePixelFormat(app->hdc, &pfd);
+        }
         if (pf != 0 && SetPixelFormat(app->hdc, pf, &pfd)) {
             app->hglrc = wglCreateContext(app->hdc);
             if (app->hglrc) {
@@ -372,6 +464,10 @@ void platform_app_destroy(PlatformApp *app) {
     platform_app_mic_stop(app);
     platform_app_audio_stop(app);
 #ifdef _WIN32
+    if (app->timer_period_active) {
+        timeEndPeriod(1);
+        app->timer_period_active = false;
+    }
     if (app->hglrc) {
         wglMakeCurrent(NULL, NULL);
         wglDeleteContext(app->hglrc);
@@ -504,6 +600,26 @@ void platform_app_get_size(const PlatformApp *app, int *out_w, int *out_h) {
     if (!app) return;
     if (out_w) *out_w = (app->client_w > 0) ? app->client_w : app->cfg.width;
     if (out_h) *out_h = (app->client_h > 0) ? app->client_h : app->cfg.height;
+}
+
+void platform_app_set_layout(PlatformApp *app, PlatformScreenLayout layout) {
+    if (!app) return;
+    app->cfg.layout = layout;
+}
+
+void platform_app_set_vsync(PlatformApp *app, bool enabled) {
+    if (!app || app->cfg.headless) return;
+#ifdef _WIN32
+    if (app->hglrc) {
+        FnWglSwapIntervalEXT fn_swap =
+            (FnWglSwapIntervalEXT)(void *)wglGetProcAddress("wglSwapIntervalEXT");
+        if (fn_swap) {
+            fn_swap(enabled ? 1 : 0);
+        }
+    }
+#else
+    (void)enabled;
+#endif
 }
 
 void platform_app_show_notice(bool headless, const char *title, const char *body) {
