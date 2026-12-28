@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
 project(NintendogsDecrypted
-    VERSION 0.3.0
+    VERSION 0.3.1
     LANGUAGES C CXX
 )
 
