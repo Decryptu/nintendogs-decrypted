@@ -42,13 +42,13 @@ jobs:
 
       - name: Configure & Build Vanilla
         run: |
-          cmake -S . -B build -G Ninja -DNINTENDOGS_AP=OFF -DNINTENDOGS_RELEASE_BUILD=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNINTENDOGS_AP=OFF -DNINTENDOGS_RELEASE_BUILD=ON
           cmake --build build
           ctest --test-dir build --output-on-failure
 
       - name: Configure & Build Archipelago
         run: |
-          cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON -DNINTENDOGS_RELEASE_BUILD=ON
+          cmake -S . -B build-ap -G Ninja -DCMAKE_BUILD_TYPE=Release -DNINTENDOGS_AP=ON -DNINTENDOGS_RELEASE_BUILD=ON
           cmake --build build-ap
           ctest --test-dir build-ap --output-on-failure
 
