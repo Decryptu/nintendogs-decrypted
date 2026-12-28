@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        ap: ["OFF", "ON"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,14 +28,23 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja
 
-      - name: Configure (AP=${{ matrix.ap }})
-        run: cmake -S . -B build -G Ninja -DNINTENDOGS_AP=${{ matrix.ap }}
+      - name: Configure (AP=OFF)
+        run: cmake -S . -B build -G Ninja -DNINTENDOGS_AP=OFF
 
-      - name: Build (AP=${{ matrix.ap }})
+      - name: Build (AP=OFF)
         run: cmake --build build
 
-      - name: Run CTest (AP=${{ matrix.ap }})
+      - name: Run CTest (AP=OFF)
         run: ctest --test-dir build --output-on-failure
+
+      - name: Configure (AP=ON)
+        run: cmake -S . -B build-ap -G Ninja -DNINTENDOGS_AP=ON
+
+      - name: Build (AP=ON)
+        run: cmake --build build-ap
+
+      - name: Run CTest (AP=ON)
+        run: ctest --test-dir build-ap --output-on-failure
 
   apworld-tests:
     runs-on: ubuntu-latest
