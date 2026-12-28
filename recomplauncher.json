@@ -1,0 +1,279 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Nintendogs Decrypted",
+  "repo": "Decryptu/nintendogs-decrypted",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Nintendogs Nintendo DS ROM (.nds)",
+      "help": "Supports Dachshund, Chihuahua, Lab, Shiba, Dalmatian, and Best Friends editions.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nds"]
+        }
+      ],
+      "check": {
+        "ids": [
+          "ADGE",
+          "ADGP",
+          "ADGJ",
+          "AD3E",
+          "AD3P",
+          "AD3J",
+          "AD2E",
+          "AD2P",
+          "AD2J",
+          "AD5E",
+          "AD5P",
+          "AD6E"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "nintendogs_native.exe",
+      "nintendogs_native"
+    ],
+    "args": [
+      "--rom={input:game}",
+      "--data={data}"
+    ],
+    "opens": "game"
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/nintendogs.ini"
+        }
+      ]
+    }
+  ],
+  "saves": [
+    "{data}/saves"
+  ],
+  "looks": {
+    "graphics": "opengl"
+  },
+  "exit_codes": {
+    "20": "Could not open the selected Nintendo DS ROM. Pick it again on the game's page."
+  },
+  "system": {
+    "windows": {
+      "graphics": {
+        "opengl": "2.1"
+      }
+    },
+    "linux": {
+      "graphics": {
+        "opengl": "2.1"
+      }
+    },
+    "macos": {
+      "version": "11.0",
+      "graphics": {
+        "opengl": "2.1"
+      }
+    }
+  },
+  "groups": [
+    {
+      "id": "Advanced",
+      "advanced": true
+    }
+  ],
+  "settings": [
+    {
+      "id": "layout",
+      "label": "Screen Layout",
+      "help": "How the dual Nintendo DS screens are arranged in the window.",
+      "group": "Display",
+      "choices": [
+        { "label": "Widescreen + PiP", "set": { "layout": "2" } },
+        { "label": "Side-by-Side", "set": { "layout": "1" } },
+        { "label": "Stacked (Classic DS)", "set": { "layout": "0" } }
+      ],
+      "defaults": { "layout": "2" }
+    },
+    {
+      "id": "aspect_mode",
+      "label": "Aspect Ratio",
+      "help": "3D viewport aspect ratio.",
+      "group": "Display",
+      "choices": [
+        { "label": "16:9 Widescreen", "set": { "aspect_mode": "1" } },
+        { "label": "4:3 Native", "set": { "aspect_mode": "0" } },
+        { "label": "21:9 Ultrawide", "set": { "aspect_mode": "2" } },
+        { "label": "Auto Window", "set": { "aspect_mode": "3" } }
+      ],
+      "defaults": { "aspect_mode": "1" }
+    },
+    {
+      "id": "pip_corner",
+      "label": "PiP Corner",
+      "help": "Corner for the secondary screen in Widescreen + PiP layout.",
+      "group": "Display",
+      "when": { "layout": "2" },
+      "choices": [
+        { "label": "Top Right", "set": { "pip_corner": "0" } },
+        { "label": "Bottom Right", "set": { "pip_corner": "1" } },
+        { "label": "Top Left", "set": { "pip_corner": "2" } },
+        { "label": "Bottom Left", "set": { "pip_corner": "3" } }
+      ],
+      "defaults": { "pip_corner": "0" }
+    },
+    {
+      "id": "internal_res_scale",
+      "label": "3D Resolution Scale",
+      "help": "Internal 3D rendering resolution multiplier.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "1x (Native DS)", "set": { "internal_res_scale": "1" } },
+        { "label": "2x", "set": { "internal_res_scale": "2" } },
+        { "label": "3x", "set": { "internal_res_scale": "3" } },
+        { "label": "4x", "set": { "internal_res_scale": "4" } },
+        { "label": "6x", "set": { "internal_res_scale": "6" } },
+        { "label": "8x", "set": { "internal_res_scale": "8" } }
+      ],
+      "defaults": { "internal_res_scale": "3" }
+    },
+    {
+      "id": "target_fps",
+      "label": "Frame Rate Limit",
+      "help": "Presentation frame rate target.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "30 FPS", "set": { "target_fps": "30" } },
+        { "label": "60 FPS", "set": { "target_fps": "60" } },
+        { "label": "120 FPS", "set": { "target_fps": "120" } },
+        { "label": "144 FPS", "set": { "target_fps": "144" } },
+        { "label": "240 FPS", "set": { "target_fps": "240" } },
+        { "label": "Unlimited", "set": { "target_fps": "0" } }
+      ],
+      "defaults": { "target_fps": "60" }
+    },
+    {
+      "id": "upscaler",
+      "label": "2D Screen Upscaler",
+      "help": "Pixel-art upscaler applied to the 2D DS layers.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "upscaler": "0" } },
+        { "label": "MMPX 2x", "set": { "upscaler": "1" } },
+        { "label": "xBR 2x", "set": { "upscaler": "2" } },
+        { "label": "GDAPT + MMPX 2x", "set": { "upscaler": "3" } }
+      ],
+      "defaults": { "upscaler": "1" }
+    },
+    {
+      "id": "tex_upscaler",
+      "label": "3D Texture Upscaler",
+      "help": "Upscaler applied to 3D model textures.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "tex_upscaler": "0" } },
+        { "label": "MMPX 2x", "set": { "tex_upscaler": "1" } },
+        { "label": "xBR 2x", "set": { "tex_upscaler": "2" } },
+        { "label": "GDAPT + MMPX 2x", "set": { "tex_upscaler": "3" } }
+      ],
+      "defaults": { "tex_upscaler": "2" }
+    },
+    {
+      "id": "filter",
+      "label": "Screen Filter",
+      "help": "Texture filtering when scaling the DS screens.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Linear (Smooth)", "set": { "filter": "1" } },
+        { "label": "Nearest (Sharp)", "set": { "filter": "0" } }
+      ],
+      "defaults": { "filter": "1" }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-Aliasing",
+      "help": "4x MSAA and trilinear mipmaps for 3D rendering.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "anti_aliasing": "1" } },
+        { "label": "Off", "set": { "anti_aliasing": "0" } }
+      ],
+      "defaults": { "anti_aliasing": "1" }
+    },
+    {
+      "id": "frame_interpolation",
+      "label": "Frame Interpolation",
+      "help": "Smooth high-FPS motion over the 30 Hz simulation.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "frame_interpolation": "1" } },
+        { "label": "Off", "set": { "frame_interpolation": "0" } }
+      ],
+      "defaults": { "frame_interpolation": "1" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "help": "Synchronize presentation with monitor refresh rate.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "0" } },
+        { "label": "On", "set": { "vsync": "1" } }
+      ],
+      "defaults": { "vsync": "0" }
+    },
+    {
+      "id": "bgm_muted",
+      "label": "Background Music",
+      "help": "Toggle in-game background music playback.",
+      "group": "Audio & Input",
+      "choices": [
+        { "label": "On", "set": { "bgm_muted": "0" } },
+        { "label": "Muted", "set": { "bgm_muted": "1" } }
+      ],
+      "defaults": { "bgm_muted": "0" }
+    },
+    {
+      "id": "no_mic_fallback",
+      "label": "No-Mic Voice Fallback",
+      "help": "Allow calling dogs and performing tricks from menus without a microphone.",
+      "group": "Audio & Input",
+      "choices": [
+        { "label": "On", "set": { "no_mic_fallback": "1" } },
+        { "label": "Off", "set": { "no_mic_fallback": "0" } }
+      ],
+      "defaults": { "no_mic_fallback": "1" }
+    },
+    {
+      "id": "hud_keep_4_3_safe_zone",
+      "label": "Keep 4:3 HUD Safe Zone",
+      "help": "Prevent stretching 2D HUD elements in widescreen.",
+      "group": "Advanced",
+      "choices": [
+        { "label": "On", "set": { "hud_keep_4_3_safe_zone": "1" } },
+        { "label": "Off", "set": { "hud_keep_4_3_safe_zone": "0" } }
+      ],
+      "defaults": { "hud_keep_4_3_safe_zone": "1" }
+    },
+    {
+      "id": "rolling_save_backups",
+      "label": "Rolling Save Backups",
+      "help": "Number of automatic save backup copies kept on each save.",
+      "group": "Advanced",
+      "slider": {
+        "key": "rolling_save_backups",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%d"
+      },
+      "defaults": { "rolling_save_backups": "3" }
+    }
+  ]
+}

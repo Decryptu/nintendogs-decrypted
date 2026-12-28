@@ -44,6 +44,9 @@ def build_client_zip(build_dir: Path, zip_name: str) -> Path | None:
     out_path = DIST / zip_name
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(exe, exe.name)
+        rl_manifest = ROOT / "recomplauncher.json"
+        if rl_manifest.exists():
+            zf.write(rl_manifest, "recomplauncher.json")
         zf.write(ROOT / "README.md", "README.md")
         zf.write(ROOT / "assets" / "README.md", "assets/README.md")
     return out_path
