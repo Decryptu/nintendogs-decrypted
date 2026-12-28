@@ -73,7 +73,8 @@ static bool save_gl_framebuffer_bmp(const char *path, int w, int h) {
 }
 
 static void print_usage(const char *argv0) {
-    printf("Usage: %s [--rom <path.nds>] [--headless] [--frames <N>] [--list-fs <dir>]\n"
+    printf("Usage: %s [--rom <path.nds> | --game <path.nds>] [--data <dir>]\n"
+           "          [--headless] [--frames <N>] [--list-fs <dir>]\n"
            "          [--layout stacked|side|pip] [--upscaler none|mmpx|xbr|gdapt]\n"
            "          [--fps 30|60|120|144|240|0] [--scale 1..8]\n", argv0);
 }
@@ -286,6 +287,10 @@ static void list_nitrofs_dir(const NdsRom *rom, const char *dir_path) {
 
 int main(int argc, char **argv) {
     const char *rom_path = "assets/nintendogs-dachshund-usa.nds";
+    bool rom_path_explicit = false;
+    const char *data_dir = getenv("RECOMPLAUNCHER_DATA");
+    const char *recomp_launcher_env = getenv("RECOMPLAUNCHER");
+    bool under_recomp_launcher = (recomp_launcher_env && strcmp(recomp_launcher_env, "1") == 0);
     const char *import_save_path = NULL;
     const char *list_fs_path = NULL;
     const char *capture_dir = NULL;
@@ -299,14 +304,38 @@ int main(int argc, char **argv) {
     const char *ap_pass = NULL;
 #endif
 
+    /* Pre-scan --data so nintendogs.ini and CARD saves resolve inside it before CLI overrides. */
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--data") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
+        } else if (strncmp(argv[i], "--data=", 7) == 0) {
+            data_dir = argv[i] + 7;
+        }
+    }
+    if (data_dir && data_dir[0] != '\0') {
+        pc_paths_set_data_dir(data_dir);
+        CARD_HostSetSavePath(pc_paths_save_file());
+    }
+
     PcRuntimePrefs prefs;
     pc_prefs_default(&prefs);
-    pc_prefs_load_ini("nintendogs.ini", &prefs);
+    pc_prefs_load_ini(pc_paths_config_ini(), &prefs);
     PcEnhancementConfig pc_cfg = prefs.enh;
 
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
+        if ((strcmp(argv[i], "--rom") == 0 || strcmp(argv[i], "--game") == 0) && i + 1 < argc) {
             rom_path = argv[++i];
+            rom_path_explicit = true;
+        } else if (strncmp(argv[i], "--rom=", 6) == 0) {
+            rom_path = argv[i] + 6;
+            rom_path_explicit = true;
+        } else if (strncmp(argv[i], "--game=", 7) == 0) {
+            rom_path = argv[i] + 7;
+            rom_path_explicit = true;
+        } else if (strcmp(argv[i], "--data") == 0 && i + 1 < argc) {
+            ++i; /* Already handled above */
+        } else if (strncmp(argv[i], "--data=", 7) == 0) {
+            /* Already handled above */
         } else if (strcmp(argv[i], "--import-save") == 0 && i + 1 < argc) {
             import_save_path = argv[++i];
         } else if (strcmp(argv[i], "--capture-tour") == 0 && i + 1 < argc) {
@@ -375,13 +404,21 @@ int main(int argc, char **argv) {
             return 0;
         }
     } else {
+        if (under_recomp_launcher && rom_path_explicit) {
+            fprintf(stderr, "Error: Could not open Nintendo DS ROM at '%s'.\n", rom_path);
+            return 20;
+        }
         printf("No retail .nds ROM found at '%s' (supply your own dump to boot).\n", rom_path);
+        char notice_body[768];
+        snprintf(notice_body, sizeof(notice_body),
+                 "No retail Nintendo DS ROM was found at %s.\n\n"
+                 "Place your own legal Nintendogs .nds dump in the assets/ folder (or pass --rom <path.nds>).\n"
+                 "Continuing in clean-room fallback mode.",
+                 rom_path);
         platform_app_show_notice(
             headless,
             "Nintendogs Decrypted - Retail ROM Needed",
-            "No retail Nintendo DS ROM was found at assets/nintendogs-dachshund-usa.nds.\n\n"
-            "Place your own legal Nintendogs .nds dump in the assets/ folder (or pass --rom <path.nds>).\n"
-            "Continuing in clean-room fallback mode.");
+            notice_body);
         if (list_fs_path) return 1;
     }
 

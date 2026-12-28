@@ -5,6 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define TEST_RMDIR _rmdir
+#else
+#include <unistd.h>
+#define TEST_RMDIR rmdir
+#endif
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -58,6 +65,23 @@ int main(void) {
     CHECK(p2.enh.rtc_offset_seconds == 3600);
     CHECK(p2.bgm_muted == true);
     remove(tmp_ini);
+
+    /* 2b. Verify --data / RECOMPLAUNCHER_DATA path resolution & parent dir creation */
+    CHECK(strcmp(pc_paths_config_ini(), "nintendogs.ini") == 0);
+    CHECK(strcmp(pc_paths_save_file(), "saves/nintendogs.sav") == 0);
+    pc_paths_set_data_dir("tmp_test_recompdata/");
+    CHECK(strcmp(pc_paths_config_ini(), "tmp_test_recompdata/nintendogs.ini") == 0);
+    CHECK(strcmp(pc_paths_save_file(), "tmp_test_recompdata/saves/nintendogs.sav") == 0);
+    CHECK(strcmp(pc_paths_dsv_file(), "tmp_test_recompdata/saves/nintendogs.dsv") == 0);
+    CHECK(pc_prefs_save_ini(pc_paths_config_ini(), &p1));
+    PcRuntimePrefs p3;
+    pc_prefs_default(&p3);
+    CHECK(pc_prefs_load_ini(pc_paths_config_ini(), &p3));
+    CHECK(p3.enh.target_fps == 240);
+    remove(pc_paths_config_ini());
+    TEST_RMDIR("tmp_test_recompdata");
+    pc_paths_set_data_dir(NULL);
+    CHECK(strcmp(pc_paths_config_ini(), "nintendogs.ini") == 0);
 
     /* 3. Verify Options overlay toggle, upscaler/FPS controls & RTC skip inside SceneRuntime */
     SceneRuntime rt;

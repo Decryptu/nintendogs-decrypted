@@ -1040,7 +1040,7 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 prefs.enh = *pc_cfg;
                 prefs.bgm_muted = rt->bgm_muted;
                 bool ok_card = game_save_to_card(&rt->gs);
-                bool ok_ini = pc_prefs_save_ini("nintendogs.ini", &prefs);
+                bool ok_ini = pc_prefs_save_ini(pc_paths_config_ini(), &prefs);
                 if (rt->ap_hud_active) rt->ap_hint_requested = true;
                 scene_runtime_show_toast(rt, (ok_card && ok_ini) ? "SAVED CARD & NINTENDOGS.INI!" : "SAVED CONFIG!");
                 break;
@@ -1051,8 +1051,8 @@ void scene_runtime_update(SceneRuntime *rt, const PlatformInputState *in,
                 break;
             case 12: {
                 DsRetailSaveSummary sum;
-                bool ok = ds_save_import_file("saves/nintendogs.sav", &rt->gs, &sum) ||
-                          ds_save_import_file("saves/nintendogs.dsv", &rt->gs, &sum);
+                bool ok = ds_save_import_file(pc_paths_save_file(), &rt->gs, &sum) ||
+                          ds_save_import_file(pc_paths_dsv_file(), &rt->gs, &sum);
                 if (ok) {
                     char imsg[80];
                     snprintf(imsg, sizeof(imsg), "IMPORTED DS SAVE: %u DOGS, $%u!", sum.dogs_imported, sum.cash_imported);

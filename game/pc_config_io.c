@@ -4,6 +4,56 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
+
+static char g_config_ini_path[512] = "nintendogs.ini";
+static char g_save_file_path[512] = "saves/nintendogs.sav";
+static char g_dsv_file_path[512] = "saves/nintendogs.dsv";
+
+static void ensure_parent_dir(const char *path) {
+    char dir[512];
+    strncpy(dir, path, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = '\0';
+    for (char *p = dir; *p; ++p) {
+        if (*p == '/' || *p == '\\') {
+            if (p == dir || (p == dir + 2 && dir[1] == ':')) continue;
+            char saved = *p;
+            *p = '\0';
+#ifdef _WIN32
+            _mkdir(dir);
+#else
+            mkdir(dir, 0755);
+#endif
+            *p = saved;
+        }
+    }
+}
+
+void pc_paths_set_data_dir(const char *dir) {
+    if (!dir || dir[0] == '\0') {
+        snprintf(g_config_ini_path, sizeof(g_config_ini_path), "nintendogs.ini");
+        snprintf(g_save_file_path, sizeof(g_save_file_path), "saves/nintendogs.sav");
+        snprintf(g_dsv_file_path, sizeof(g_dsv_file_path), "saves/nintendogs.dsv");
+        return;
+    }
+    size_t len = strlen(dir);
+    while (len > 1 && (dir[len - 1] == '/' || dir[len - 1] == '\\')) {
+        --len;
+    }
+    snprintf(g_config_ini_path, sizeof(g_config_ini_path), "%.*s/nintendogs.ini", (int)len, dir);
+    snprintf(g_save_file_path, sizeof(g_save_file_path), "%.*s/saves/nintendogs.sav", (int)len, dir);
+    snprintf(g_dsv_file_path, sizeof(g_dsv_file_path), "%.*s/saves/nintendogs.dsv", (int)len, dir);
+}
+
+const char *pc_paths_config_ini(void) { return g_config_ini_path; }
+const char *pc_paths_save_file(void) { return g_save_file_path; }
+const char *pc_paths_dsv_file(void) { return g_dsv_file_path; }
+
 void pc_prefs_default(PcRuntimePrefs *prefs) {
     if (!prefs) return;
     pc_options_default(&prefs->enh);
@@ -73,6 +123,7 @@ bool pc_prefs_load_ini(const char *path, PcRuntimePrefs *prefs) {
 
 bool pc_prefs_save_ini(const char *path, const PcRuntimePrefs *prefs) {
     if (!path || !prefs) return false;
+    ensure_parent_dir(path);
     FILE *fp = fopen(path, "w");
     if (!fp) return false;
 
